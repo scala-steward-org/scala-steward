@@ -17,9 +17,10 @@
 package eu.timepit.scalasteward.model
 
 import better.files.File
+import eu.timepit.scalasteward.gh.GitHubRepo
 
 final case class LocalRepo(
-    upstream: GithubRepo,
+    upstream: GitHubRepo,
     dir: File,
     base: Branch
 )
