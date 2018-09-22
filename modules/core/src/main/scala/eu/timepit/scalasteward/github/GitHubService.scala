@@ -19,5 +19,5 @@ package eu.timepit.scalasteward.github
 trait GitHubService[F[_]] {
 
   /** https://developer.github.com/v3/repos/forks/#create-a-fork */
-  def fork(user: AuthenticatedUser, repo: GitHubRepo): F[GitHubRepoResponse]
+  def fork(user: AuthenticatedUser, repo: GitHubRepo): F[GitHubRepoOut]
 }
