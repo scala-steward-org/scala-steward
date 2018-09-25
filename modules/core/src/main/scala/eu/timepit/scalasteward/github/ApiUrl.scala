@@ -16,7 +16,12 @@
 
 package eu.timepit.scalasteward.github
 
+import eu.timepit.scalasteward.model.Branch
+
 object ApiUrl {
+  def branches(repo: Repo, branch: Branch): String =
+    reposPart(repo) + s"/branches/${branch.name}"
+
   def forks(repo: Repo): String =
     reposPart(repo) + "/forks"
 
