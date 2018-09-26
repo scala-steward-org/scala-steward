@@ -16,11 +16,16 @@
 
 package eu.timepit.scalasteward.git
 
+import cats.Eq
+import cats.implicits._
 import io.circe.Decoder
 
 final case class Sha1(value: String)
 
 object Sha1 {
+  implicit val sha1Eq: Eq[Sha1] =
+    Eq.by(_.value)
+
   implicit val sha1Decoder: Decoder[Sha1] =
     Decoder[String].map(Sha1.apply)
 }
