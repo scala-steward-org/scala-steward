@@ -16,8 +16,13 @@
 
 package eu.timepit.scalasteward.git
 
-import better.files.File
+import eu.timepit.scalasteward.github.data.Repo
+import org.http4s.Uri
 
 trait GitService[F[_]] {
-  def clone(url: String, dir: File): F[Unit]
+  def clone(repo: Repo, url: Uri): F[Unit]
+
+  def removeClone(repo: Repo): F[Unit]
+
+  def syncFork(repo: Repo, upstreamUrl: Uri): F[Unit]
 }
