@@ -16,8 +16,8 @@
 
 package eu.timepit.scalasteward.dependency
 
-import io.circe.Decoder
 import io.circe.generic.semiauto._
+import io.circe.{Decoder, Encoder}
 
 final case class Dependency(
     groupId: String,
@@ -30,4 +30,7 @@ final case class Dependency(
 object Dependency {
   implicit val dependencyDecoder: Decoder[Dependency] =
     deriveDecoder
+
+  implicit val dependencyEncoder: Encoder[Dependency] =
+    deriveEncoder
 }
