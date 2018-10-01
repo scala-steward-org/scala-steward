@@ -22,5 +22,6 @@ import eu.timepit.scalasteward.git.Author
 final case class Config(
     workspace: File,
     gitAuthor: Author = Author("Scala steward", "scala-steward@timepit.eu"),
-    gitHubLogin: String = "scala-steward"
+    gitHubLogin: String = "scala-steward",
+    gitHubTokenFile: File
 )
