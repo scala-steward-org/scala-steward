@@ -16,6 +16,7 @@
 
 package eu.timepit.scalasteward.dependency
 
+import eu.timepit.scalasteward.dependency.json.RepoData
 import eu.timepit.scalasteward.git.Sha1
 import eu.timepit.scalasteward.github.data.Repo
 
@@ -23,6 +24,8 @@ trait DependencyRepository[F[_]] {
   def findSha1(repo: Repo): F[Option[Sha1]]
 
   def getDependencies: F[List[Dependency]]
+
+  def getStore: F[Map[Repo, RepoData]]
 
   def setDependencies(repo: Repo, sha1: Sha1, dependencies: List[Dependency]): F[Unit]
 }
