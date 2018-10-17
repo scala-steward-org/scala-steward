@@ -20,6 +20,7 @@ import io.circe.Decoder
 import io.circe.generic.semiauto._
 
 final case class PullRequestOut(
+    state: String,
     title: String
 )
 
