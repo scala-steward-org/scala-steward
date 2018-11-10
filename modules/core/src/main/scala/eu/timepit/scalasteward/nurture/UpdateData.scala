@@ -16,7 +16,7 @@
 
 package eu.timepit.scalasteward.nurture
 
-import eu.timepit.scalasteward.git.Branch
+import eu.timepit.scalasteward.git.{Branch, Sha1}
 import eu.timepit.scalasteward.github.data.Repo
 import eu.timepit.scalasteward.model.Update
 
@@ -24,5 +24,6 @@ final case class UpdateData(
     repo: Repo,
     update: Update,
     baseBranch: Branch,
+    baseSha1: Sha1,
     updateBranch: Branch
 )
