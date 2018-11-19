@@ -27,13 +27,15 @@ object ioLegacy {
       file.extension.exists(Set(".scala", ".sbt"))
 
   def updateDir[F[_]: Sync](dir: File, update: Update): F[Unit] =
-    FileAlg.create[F].walk(dir).filter(isSourceFile).evalMap(updateFile(_, update)).compile.drain
+    FileAlg
+      .create[F]
+      .walk(dir)
+      .filter(isSourceFile)
+      .through(io.ignoreSymlinks)
+      .evalMap(updateFile(_, update))
+      .compile
+      .drain
 
   def updateFile[F[_]](file: File, update: Update)(implicit F: Sync[F]): F[File] =
-    F.delay {
-      val updated =
-        if (file.isSymbolicLink) None
-        else update.replaceAllIn(file.contentAsString)
-      updated.fold(file)(file.write(_))
-    }
+    F.delay(update.replaceAllIn(file.contentAsString).fold(file)(file.write(_)))
 }
