@@ -16,16 +16,28 @@
 
 package org.scalasteward.core.repoconfig
 
-import cats.implicits._
 import io.circe.Decoder
 import io.circe.generic.semiauto.deriveDecoder
 import org.scalasteward.core.model.Update
 
 final case class RepoConfig(
-    ignoreDependencies: List[String] = List.empty
+    allowedUpdates: Option[List[DependencyPattern]] = None,
+    ignoredUpdates: Option[List[DependencyPattern]] = None
 ) {
-  def isIgnored(update: Update.Single): Boolean =
-    ignoreDependencies.contains_(s"${update.groupId}:${update.artifactId}")
+  def keep(update: Update.Single): Boolean =
+    isAllowed(update) && !isIgnored(update)
+
+  private def isAllowed(update: Update.Single): Boolean = {
+    val patterns = allowedUpdates.getOrElse(List.empty)
+    val m = DependencyPattern.findMatch(patterns, update)
+    m.byArtifactId.isEmpty || m.byVersion.nonEmpty
+  }
+
+  private def isIgnored(update: Update.Single): Boolean = {
+    val patterns = ignoredUpdates.getOrElse(List.empty)
+    val m = DependencyPattern.findMatch(patterns, update)
+    m.byVersion.nonEmpty
+  }
 }
 
 object RepoConfig {
