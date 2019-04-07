@@ -20,15 +20,16 @@ import cats.implicits._
 import io.circe.Decoder
 import io.circe.generic.semiauto._
 import org.http4s.Uri
+import org.scalasteward.core.github.data.PullRequestState.Closed
 import org.scalasteward.core.util.uri.uriDecoder
 
 final case class PullRequestOut(
     html_url: Uri,
-    state: String,
+    state: PullRequestState,
     title: String
 ) {
   def isClosed: Boolean =
-    state === "closed"
+    state === Closed
 }
 
 object PullRequestOut {
