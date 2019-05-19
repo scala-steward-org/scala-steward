@@ -17,6 +17,7 @@
 package org.scalasteward.core.nurture
 
 import org.http4s.Uri
+import org.scalasteward.core.dependency.Dependency
 import org.scalasteward.core.git.Sha1
 import org.scalasteward.core.github.data.{PullRequestState, Repo}
 import org.scalasteward.core.model.Update
@@ -31,4 +32,6 @@ trait PullRequestRepository[F[_]] {
   ): F[Unit]
 
   def findUpdates(repo: Repo, baseSha1: Sha1): F[List[Update]]
+
+  def findPullRequest(repo: Repo, dependency: Dependency): F[Option[(Uri, Sha1, PullRequestState)]]
 }
