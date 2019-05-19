@@ -17,6 +17,7 @@
 package org.scalasteward.core.vcs
 
 import org.scalasteward.core.model.Update
+import org.scalasteward.core.vcs.data.Repo
 
 trait VCSSpecifics {
   def sourceFor(repo: Repo, update: Update): String
