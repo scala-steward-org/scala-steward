@@ -22,4 +22,5 @@ package object vcs {
 
   def headFor(origin: String, update: Update): String =
     s"$origin:${git.branchFor(update).name}"
+
 }
