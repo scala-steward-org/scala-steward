@@ -18,11 +18,18 @@ package org.scalasteward.core.scalafix
 
 import org.scalasteward.core.data.{GroupId, Version}
 import org.scalasteward.core.util.Nel
-import scala.util.matching.Regex
+import io.circe.Decoder
+import io.circe.generic.semiauto._
+import io.circe.Decoder._
 
 final case class Migration(
     groupId: GroupId,
-    artifactIds: Nel[Regex],
+    artifactIds: Nel[String],
     newVersion: Version,
     rewriteRules: Nel[String]
 )
+
+object Migration {
+  implicit val versionDecoder: Decoder[Version] = decodeString.map(Version.apply)
+  implicit val migrationDecoder: Decoder[Migration] = deriveDecoder[Migration]
+}
