@@ -16,25 +16,22 @@
 
 package org.scalasteward.core.repocache
 
+import io.circe.Codec
 import io.circe.generic.semiauto._
-import io.circe.{Decoder, Encoder}
-import org.scalasteward.core.data.{Dependency, Version}
+import org.scalasteward.core.data.{DependencyInfo, Version}
 import org.scalasteward.core.git.Sha1
 import org.scalasteward.core.repoconfig.RepoConfig
 import org.scalasteward.core.sbt.data.SbtVersion
 
 final case class RepoCache(
     sha1: Sha1,
-    dependencies: List[Dependency],
+    dependencyInfos: List[DependencyInfo],
     maybeSbtVersion: Option[SbtVersion],
     maybeScalafmtVersion: Option[Version],
     maybeRepoConfig: Option[RepoConfig]
 )
 
 object RepoCache {
-  implicit val repoCacheDecoder: Decoder[RepoCache] =
-    deriveDecoder
-
-  implicit val repoCacheEncoder: Encoder[RepoCache] =
-    deriveEncoder
+  implicit val repoCacheCodec: Codec[RepoCache] =
+    deriveCodec
 }
