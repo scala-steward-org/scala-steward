@@ -24,7 +24,8 @@ import PullRequestUpdateStrategy.{prUpdateStrategyDecoder, prUpdateStrategyEncod
 final case class RepoConfig(
     pullRequests: PullRequestsConfig = PullRequestsConfig(),
     updates: UpdatesConfig = UpdatesConfig(),
-    updatePullRequests: PullRequestUpdateStrategy = PullRequestUpdateStrategy.default
+    updatePullRequests: PullRequestUpdateStrategy = PullRequestUpdateStrategy.default,
+    commits: CommitsConfig = CommitsConfig()
 )
 
 object RepoConfig {
