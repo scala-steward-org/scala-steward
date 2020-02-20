@@ -22,12 +22,13 @@ import io.circe.{Decoder, Encoder}
 import PullRequestUpdateStrategy.{prUpdateStrategyDecoder, prUpdateStrategyEncoder}
 
 final case class RepoConfig(
+    pullRequests: PullRequestsConfig = PullRequestsConfig(),
     updates: UpdatesConfig = UpdatesConfig(),
     updatePullRequests: PullRequestUpdateStrategy = PullRequestUpdateStrategy.default
 )
 
 object RepoConfig {
-  val default = RepoConfig()
+  val default: RepoConfig = RepoConfig()
 
   implicit val customConfig: Configuration =
     Configuration.default.withDefaults
