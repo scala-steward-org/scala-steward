@@ -16,9 +16,12 @@
 
 package org.scalasteward.core.data
 
+import org.scalasteward.core.vcs.data.PullRequestNumber
+
 sealed trait ProcessResult extends Product with Serializable
 
 object ProcessResult {
   case object Ignored extends ProcessResult
   case object Updated extends ProcessResult
+  case class Created(prNumber: PullRequestNumber) extends ProcessResult
 }
