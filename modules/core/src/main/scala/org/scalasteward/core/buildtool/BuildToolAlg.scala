@@ -19,12 +19,12 @@ package org.scalasteward.core.buildtool
 import org.scalasteward.core.data.Scope
 import org.scalasteward.core.scalafix.Migration
 import org.scalasteward.core.util.Nel
-import org.scalasteward.core.vcs.data.Repo
+import org.scalasteward.core.vcs.data.BuildRoot
 
 trait BuildToolAlg[F[_]] {
-  def containsBuild(repo: Repo): F[Boolean]
+  def containsBuild(repo: BuildRoot): F[Boolean]
 
-  def getDependencies(repo: Repo): F[List[Scope.Dependencies]]
+  def getDependencies(repo: BuildRoot): F[List[Scope.Dependencies]]
 
-  def runMigrations(repo: Repo, migrations: Nel[Migration]): F[Unit]
+  def runMigrations(repo: BuildRoot, migrations: Nel[Migration]): F[Unit]
 }
