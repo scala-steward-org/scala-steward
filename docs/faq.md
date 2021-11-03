@@ -46,7 +46,7 @@ Updates for `sbt` and `scalafmt` can be controlled by using the following `group
 ## Can Scala Steward update multiple branches in a repository?
 
 Yes! You can update multiple branches of a repository by adding it several times to the "repos.md" file
-and a suffix with a different branch on each occurence (`owner/repo:branch`). For example:
+and a suffix with a different branch on each occurrence (`owner/repo:branch`). For example:
 
 ```md
 // repos.md
