@@ -29,7 +29,7 @@ If a configuration file exists in more than one location, only the first found f
 #     while the time parts are only used to abide to the frequency of
 #     the given expression.
 #
-# Default: @asap
+# Default: "@asap"
 #
 #pullRequests.frequency = "0 0 ? * 3" # every thursday on midnight
 pullRequests.frequency = "7 days"
@@ -63,7 +63,7 @@ pullRequests.frequency = "7 days"
 # For grouping every update together a filter like {group = "*"} can be # provided.
 #
 # To create a new PR for each unique combination of artifact-versions, include ${hash} in the name.
-# 
+#
 # Default: []
 pullRequests.grouping = [
   { name = "patches", "title" = "Patch updates", "filter" = [{"version" = "patch"}] },
@@ -113,11 +113,11 @@ updates.allowPreReleases  = [ { groupId = "com.example", artifactId="foo" } ]
 
 # If set, Scala Steward will only create or update `n` PRs each time it runs (see `pullRequests.frequency` above).
 # Useful if running frequently and/or CI build are costly
-# Default: None
+# Default: null
 updates.limit = 5
 
 # The extensions of files that should be updated.
-# Default: [".scala", ".sbt", ".sbt.shared", ".sc", ".yml", "pom.xml"]
+# Default: [".mill-version",".sbt",".sbt.shared",".sc",".scala",".scalafmt.conf",".yml","build.properties","mill-version","pom.xml"]
 updates.fileExtensions = [".scala", ".sbt", ".sbt.shared", ".sc", ".yml", ".md", ".markdown", ".txt"]
 
 # If "on-conflicts", Scala Steward will update the PR it created to resolve conflicts as
