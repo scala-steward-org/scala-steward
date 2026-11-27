@@ -149,7 +149,10 @@ updates.pin  = [ { groupId = "com.example", artifactId="foo", version = "1.1." }
 #
 # Each pattern must have `groupId`, and may have `artifactId` and `version`.
 # Defaults to empty `[]` which mean Scala Steward will not ignore dependencies.
-updates.ignore = [ { groupId = "org.acme", artifactId="foo", version = "1.0" } ]
+updates.ignore = [
+  { groupId = "org.acme", artifactId = "foo", version = "1.0" },
+  { groupId = "*", version = { change = "major" } }
+]
 
 # Scala Steward will ignore dependency update versions while they are newer than
 # the specified minimum age.
@@ -311,6 +314,7 @@ The version information given in the patterns above can be in two formats:
    * `suffix`: is matched against the end of the version
    * `exact`: is matched against the whole version
    * `contains`: is matched against substrings in the version
+   * `change`: is matched against the kind of update under early SemVer
 
 ```properties
 version = "1.1."
@@ -319,6 +323,7 @@ version = { suffix = "jre8" }
 version = { prefix = "1.1.", suffix = "jre8" }
 version = { exact = "1.1.2.jre8" }
 version = { contains = "feature" }
+version = { change = "major" }
 ```
 
 ## Ignore lines
