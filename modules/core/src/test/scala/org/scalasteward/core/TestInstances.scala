@@ -177,6 +177,7 @@ object TestInstances {
         fileExtensions <- Arbitrary.arbitrary[Option[List[String]]]
         cooldown <- Arbitrary.arbitrary[Option[CooldownConfig]]
         allowScalaNext <- Arbitrary.arbitrary[Option[Boolean]]
+        allowOvertakingUpdates <- Gen.option(smallListOf(4, Arbitrary.arbitrary[UpdatePattern]))
       } yield UpdatesConfig(
         pin = Some(pin),
         allow = Some(allow),
@@ -186,7 +187,8 @@ object TestInstances {
         limit = limit,
         fileExtensions = fileExtensions,
         cooldown = cooldown,
-        allowScalaNext = allowScalaNext
+        allowScalaNext = allowScalaNext,
+        allowOvertakingUpdates = allowOvertakingUpdates
       )
     )
 

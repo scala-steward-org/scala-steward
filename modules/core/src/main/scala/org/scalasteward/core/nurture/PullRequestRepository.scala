@@ -67,11 +67,14 @@ final class PullRequestRepository[F[_]](kvStore: KeyValueStore[F, Repo, Map[Uri,
       }
       .void
 
-  def getObsoleteOpenPullRequests(repo: Repo, update: Update.Single): F[List[PullRequestData[Id]]] =
+  def getObsoleteOpenPullRequests(
+      repo: Repo,
+      isObsolete: Update.Single => Boolean
+  ): F[List[PullRequestData[Id]]] =
     kvStore.getOrElse(repo, Map.empty).map {
       _.collect {
         case (url, Entry(baseSha1, u: Update.Single, state, _, number, updateBranch))
-            if state === PullRequestState.Open && update.supersedes(u) =>
+            if state === PullRequestState.Open && isObsolete(u) =>
           for {
             number <- number
             branch = updateBranch.getOrElse(git.branchFor(u, repo.branch))

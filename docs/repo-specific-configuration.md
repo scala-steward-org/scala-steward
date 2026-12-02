@@ -194,6 +194,26 @@ updates.alwaysLatest = [ { groupId = "com.example", artifactId="foo" } ]
 # Default: false
 updates.allowScalaNext = true
 
+# By default, Scala Steward prevents an update from reaching or passing a newer version
+# of the same dependency already used elsewhere in the repository, across all buildRoots.
+# Dependencies matching these patterns may catch up with or pass those versions.
+# Each pattern must have `groupId`, and may have `artifactId` and `version`.
+# To allow this for all dependencies, use [ { groupId = "*" } ]. Patterns cannot exclude
+# dependencies, so only do this if overtaking is acceptable wherever other filters still
+# allow updates.
+# Pins still restrict target versions, but catching up within a pinned range is allowed.
+# Keep intentional parallel lines, such as Scala 2.12 and 2.13, out of this list.
+# Other update filters still apply, but they cannot distinguish separate uses of an artifact.
+# Without pullRequests.grouping, lagging current versions get separate PRs. For every
+# groupId matched by a pattern, PR branch names include -from-<currentVersion>, so they stay
+# the same while other uses catch up, and a new PR only closes a PR for another current
+# version once that version is no longer used. Adding a groupId to this list moves its update
+# PRs to new branches, so Scala Steward opens new PRs next to any already open for it; close
+# the old ones.
+# The repository list replaces the global list; an explicit [] disables global exceptions.
+# Default: []
+updates.allowOvertakingUpdates = [ { groupId = "org.awaitility", artifactId = "awaitility" } ]
+
 # If set, Scala Steward will only create or update `n` PRs each time it runs (see `pullRequests.frequency` above).
 # Useful if running frequently and/or CI build are costly
 # Default: null

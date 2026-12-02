@@ -19,11 +19,30 @@ package org.scalasteward.core.git
 import munit.ScalaCheckSuite
 import org.scalacheck.Prop.*
 import org.scalasteward.core.TestInstances.*
+import org.scalasteward.core.TestSyntax.*
 import org.scalasteward.core.data.Update
 import org.scalasteward.core.repoconfig.CommitsConfig
 import org.scalasteward.core.update.show
 
 class gitTest extends ScalaCheckSuite {
+  test("branchFor includes the current version only when requested") {
+    val update = ("org.awaitility".g % "awaitility".a % "3.1.6" %> "4.4.0").single
+    assertEquals(branchFor(update), Branch("update/awaitility-4.4.0"))
+    assertEquals(
+      branchFor(update, includeCurrentVersion = true),
+      Branch("update/awaitility-4.4.0-from-3.1.6")
+    )
+    assertEquals(
+      branchFor(update, Some(Branch("3.0.x")), includeCurrentVersion = true),
+      Branch("update/3.0.x/awaitility-4.4.0-from-3.1.6")
+    )
+    val grouped = Update.Grouped("patches", None, List(update))
+    assertEquals(
+      branchFor(grouped, includeCurrentVersion = true),
+      Branch("update/patches")
+    )
+  }
+
   test("commitMsgFor should work with static message") {
     val commitsConfig = CommitsConfig(Some("Static message"))
     forAll { (update: Update.Single) =>
