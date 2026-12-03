@@ -40,7 +40,8 @@ final case class UpdatesConfig(
     private val fileExtensions: Option[List[String]] = None,
     private val cooldown: Option[CooldownConfig] = None,
     private val allowScalaNext: Option[Boolean] = None,
-    private val allowOvertakingUpdates: Option[List[UpdatePattern]] = None
+    private val allowOvertakingUpdates: Option[List[UpdatePattern]] = None,
+    private val disallowOvertakingUpdates: Option[List[UpdatePattern]] = None
 ) {
   private[repoconfig] def pinOrDefault: List[UpdatePattern] =
     pin.getOrElse(Nil)
@@ -66,17 +67,34 @@ final case class UpdatesConfig(
   def allowOvertakingUpdatesOrDefault: List[UpdatePattern] =
     allowOvertakingUpdates.getOrElse(Nil)
 
+  def disallowOvertakingUpdatesOrDefault: List[UpdatePattern] =
+    disallowOvertakingUpdates.getOrElse(Nil)
+
   def isOvertakingUpdateAllowed(update: Update.ForArtifactId): Boolean =
+    matchesTargetVersion(allowOvertakingUpdatesOrDefault, update) &&
+      !isOvertakingUpdateDisallowed(update)
+
+  def isOvertakingUpdateDisallowed(update: Update.ForArtifactId): Boolean =
+    matchesTargetVersion(disallowOvertakingUpdatesOrDefault, update)
+
+  private def matchesTargetVersion(
+      patterns: List[UpdatePattern],
+      update: Update.ForArtifactId
+  ): Boolean =
     UpdatePattern
-      .findMatch(allowOvertakingUpdatesOrDefault, update, include = true)
+      .findMatch(patterns, update, include = true)
       .filteredVersions
       .contains(update.nextVersion)
 
   /** Whether PRs for this groupId are tracked per current version. Only depends on the groupId, so
-    * it does not change when some artifacts of a group change.
+    * it does not change when some artifacts of a group change. A groupId is not tracked if a
+    * pattern in disallowOvertakingUpdates excludes it entirely.
     */
   def tracksPullRequestsPerCurrentVersion(groupId: GroupId): Boolean =
-    allowOvertakingUpdatesOrDefault.exists(_.matchesGroupId(groupId))
+    allowOvertakingUpdatesOrDefault.exists(_.matchesGroupId(groupId)) &&
+      !disallowOvertakingUpdatesOrDefault.exists { pattern =>
+        pattern.artifactId.isEmpty && pattern.version.isEmpty && pattern.matchesGroupId(groupId)
+      }
 
   def fileExtensionsOrDefault: Set[String] =
     fileExtensions.fold(UpdatesConfig.defaultFileExtensions)(_.toSet)
@@ -227,7 +245,9 @@ object UpdatesConfig {
           fileExtensions = mergeFileExtensions(x.fileExtensions, y.fileExtensions),
           cooldown = mergeCooldown(x.cooldown, y.cooldown),
           allowScalaNext = y.allowScalaNext.orElse(x.allowScalaNext),
-          allowOvertakingUpdates = y.allowOvertakingUpdates.orElse(x.allowOvertakingUpdates)
+          allowOvertakingUpdates = y.allowOvertakingUpdates.orElse(x.allowOvertakingUpdates),
+          disallowOvertakingUpdates =
+            y.disallowOvertakingUpdates.orElse(x.disallowOvertakingUpdates)
         )
     )
 

@@ -348,7 +348,21 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
     assertEquals(state, expected)
   }
 
-  test("needsAttention: no overtaking updates") {
+  for {
+    (description, updatesConfig, hint) <- List(
+      ("", None, "to let it catch up, add this dependency to updates.allowOvertakingUpdates"),
+      (
+        " if excluded",
+        Some(
+          UpdatesConfig(
+            allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+            disallowOvertakingUpdates = Some(List(UpdatePattern("org.scala-lang".g, None, None)))
+          )
+        ),
+        "excluded by updates.disallowOvertakingUpdates"
+      )
+    )
+  } test(s"needsAttention: no overtaking updates$description") {
     val repo = Repo("pruning-test", "repo5")
     val repoCache = dummyRepoCache.copy(dependencyInfos =
       List(
@@ -361,7 +375,7 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
         )
       )
     )
-    val data = RepoData(repo, repoCache, RepoConfig.empty)
+    val data = RepoData(repo, repoCache, RepoConfig(updates = updatesConfig))
     val versionsFile =
       config.workspace / "store/versions/v2/https/repo5.org/maven/org/scala-lang/scala-library/versions.json"
     val versionsContent =
@@ -380,12 +394,12 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
       val (state, updateStates) = stateAndUpdates
       assertEquals(updateStates, None)
       val hints = state.trace.collect {
-        case Log((_, message)) if message.contains("updates.allowOvertakingUpdates") => message
+        case Log((_, message)) if message.contains("OvertakingUpdates") => message
       }
       assertEquals(
         hints,
         Vector(
-          "Ignore org.scala-lang:scala-library : 2.12.14 -> 2.13.5 (reason: would overtake another version used in this repository; to let it catch up, add this dependency to updates.allowOvertakingUpdates)"
+          s"Ignore org.scala-lang:scala-library : 2.12.14 -> 2.13.5 (reason: would overtake another version used in this repository; $hint)"
         )
       )
     }).unsafeRunSync()
@@ -535,6 +549,17 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
     assertEquals(
       awaitilityUpdatesForVersions(List("4.3.0"), updatesConfig, includeScala = true),
       List("2.12.14" -> "2.13.5", "4.3.0" -> "4.4.0")
+    )
+  }
+
+  test("needsAttention: excluding Scala from a wildcard opt-in keeps its parallel lines") {
+    val updatesConfig = UpdatesConfig(
+      allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+      disallowOvertakingUpdates = Some(List(UpdatePattern("org.scala-lang".g, None, None)))
+    )
+    assertEquals(
+      awaitilityUpdatesForVersions(List("4.3.0"), updatesConfig, includeScala = true),
+      List("4.3.0" -> "4.4.0")
     )
   }
 

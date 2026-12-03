@@ -61,6 +61,7 @@ class RepoConfigAlgTest extends FunSuite {
          |updates.alwaysLatest = [ { groupId = "org.example", artifactId = "foo" } ]
          |updates.allowScalaNext = true
          |updates.allowOvertakingUpdates = [ { groupId = "eu.timepit" } ]
+         |updates.disallowOvertakingUpdates = [ { groupId = "eu.timepit", artifactId = "refined" } ]
          |updates.limit = 4
          |updates.fileExtensions = [ ".txt" ]
          |pullRequests.frequency = "@weekly"
@@ -170,7 +171,8 @@ class RepoConfigAlgTest extends FunSuite {
         limit = Some(NonNegInt.unsafeFrom(4)),
         fileExtensions = Some(List(".txt")),
         allowScalaNext = Some(true),
-        allowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, None, None)))
+        allowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, None, None))),
+        disallowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, Some("refined"), None)))
       ).some,
       commits = CommitsConfig(
         message = Some("Update ${artifactName} from ${currentVersion} to ${nextVersion}")

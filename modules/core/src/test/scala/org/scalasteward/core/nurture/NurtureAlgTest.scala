@@ -820,6 +820,49 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
     )
   }
 
+  test("groupIds excluded by disallowOvertakingUpdates keep their branch names") {
+    val repo = Repo("nurture-alg", "disallowed-branch-names")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val lib = "org.example".g % "lib".a % "1.0.0"
+    val awaitility = "org.awaitility".g % "awaitility".a % "4.3.0"
+    val files = List(lib, awaitility).zipWithIndex.map { case (dependency, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""libraryDependencies += "${dependency.groupId}" % "${dependency.artifactId.name}" % "${dependency.version}""""
+    }
+    val repoConfig = RepoConfig(updates =
+      Some(
+        UpdatesConfig(
+          allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+          disallowOvertakingUpdates = Some(List(UpdatePattern("org.example".g, None, None)))
+        )
+      )
+    )
+    val cache = dummyRepoCache.copy(dependencyInfos = List(lib, awaitility).zipWithIndex.map {
+      case (dependency, index) =>
+        List(DependencyInfo(dependency, List(s"sample-$index/build.sbt"))).withMavenCentral
+    })
+    val data = RepoData(repo, cache, repoConfig)
+    val updates = Nel.of((lib %> "1.0.1").single, (awaitility %> "4.4.0").single)
+    val branches = List("update/lib-1.0.1", "update/awaitility-4.4.0-from-4.3.0").map(Branch(_))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        branches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      state1 <- alg
+        .updateDependencies(data, repo, master, alg.groupUpdates(data, updates))
+        .runS(state0)
+    } yield assertEquals(
+      openPullRequestBranches(state1, repo),
+      branches.map(branch => s"${repo.owner}:${branch.name}").toSet
+    )
+  }
+
   private def openPullRequestBranches(state: MockState, repo: Repo): Set[String] =
     state.forgeState
       .repos(repo)

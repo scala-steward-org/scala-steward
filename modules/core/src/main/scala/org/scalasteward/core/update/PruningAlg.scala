@@ -67,12 +67,17 @@ final class PruningAlg[F[_]](implicit
           !isOvertakingUpdate(depsWithoutResolvers, update) ||
           repoConfig.updatesOrDefault.isOvertakingUpdateAllowed(update)
         ) F.pure(Some(update))
-        else
+        else {
+          val hint =
+            if (repoConfig.updatesOrDefault.isOvertakingUpdateDisallowed(update))
+              "excluded by updates.disallowOvertakingUpdates"
+            else "to let it catch up, add this dependency to updates.allowOvertakingUpdates"
           logger
             .info(
-              s"Ignore ${update.show} (reason: would overtake another version used in this repository; to let it catch up, add this dependency to updates.allowOvertakingUpdates)"
+              s"Ignore ${update.show} (reason: would overtake another version used in this repository; $hint)"
             )
             .as(None)
+        }
       }
 
     for {
