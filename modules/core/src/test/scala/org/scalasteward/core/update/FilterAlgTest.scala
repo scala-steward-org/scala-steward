@@ -378,6 +378,9 @@ class FilterAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache 
 
     val update2 = ("org.scala-lang".g % "scala3-compiler".a % "3.9.2" %> Nel.of("3.10.0")).single
     assertEquals(scalaLTSFilter(update2, scalaVersionLine), Left(IgnoreScalaNext(update2)))
+
+    val update3 = ("org.scala-lang".g % "scala3-compiler_3".a % "3.3.9" %> Nel.of("3.10.1")).single
+    assertEquals(scalaLTSFilter(update3, scalaVersionLine), Left(IgnoreScalaNext(update3)))
   }
 
   test("scalaLTSFilter: LTS->LTS, filter versions") {
@@ -475,6 +478,16 @@ class FilterAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache 
         "3.9.0",
         "3.10.1"
       )).single
+    val obtained = filterAlg
+      .localFilterSingle(config, update, resolvers)
+      .runA(MockContext.mockState)
+      .unsafeRunSync()
+    assertEquals(obtained, Some(update.asSpecificUpdate("3.9.0".v)))
+  }
+
+  test("localFilterSingle: LTS->LTS for an artifact declared with its Scala 3 suffix") {
+    val update =
+      ("org.scala-lang".g % "scala3-compiler_3".a % "3.3.9" %> Nel.of("3.9.0", "3.10.1")).single
     val obtained = filterAlg
       .localFilterSingle(config, update, resolvers)
       .runA(MockContext.mockState)
@@ -591,6 +604,10 @@ class FilterAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache 
         "3.8.1"
       )).single
     assert(isScala3Lang(update213_38))
+
+    val updateSuffixed =
+      ("org.scala-lang".g % "scala3-compiler_3".a % "3.3.9" %> Nel.of("3.10.1")).single
+    assert(isScala3Lang(updateSuffixed))
   }
 
   test("isScala3Lang: false") {
