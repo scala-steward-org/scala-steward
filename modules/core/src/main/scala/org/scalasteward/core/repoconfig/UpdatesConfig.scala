@@ -33,6 +33,7 @@ final case class UpdatesConfig(
     private val pin: Option[List[UpdatePattern]] = None,
     private val allow: Option[List[UpdatePattern]] = None,
     private val allowPreReleases: Option[List[UpdatePattern]] = None,
+    private val alwaysLatest: Option[List[UpdatePattern]] = None,
     private val ignore: Option[List[UpdatePattern]] = None,
     private val retracted: Option[List[RetractedArtifact]] = None,
     limit: Option[NonNegInt] = UpdatesConfig.defaultLimit,
@@ -48,6 +49,9 @@ final case class UpdatesConfig(
 
   def allowPreReleasesOrDefault: List[UpdatePattern] =
     allowPreReleases.getOrElse(Nil)
+
+  private[repoconfig] def alwaysLatestOrDefault: List[UpdatePattern] =
+    alwaysLatest.getOrElse(Nil)
 
   private def ignoreOrDefault: List[UpdatePattern] =
     ignore.getOrElse(Nil)
@@ -93,6 +97,9 @@ final case class UpdatesConfig(
 
   def preRelease(update: ArtifactUpdateCandidates): FilterResult =
     isAllowedPreReleases(update)
+
+  def isAlwaysLatest(update: ArtifactUpdateCandidates): Boolean =
+    UpdatePattern.findMatch(alwaysLatestOrDefault, update, include = true).filteredVersions.nonEmpty
 
   private def isAllowedPreReleases(update: ArtifactUpdateCandidates): FilterResult = {
     val m = UpdatePattern.findMatch(allowPreReleasesOrDefault, update, include = true)
@@ -197,6 +204,7 @@ object UpdatesConfig {
           pin = mergePin(x.pin, y.pin),
           allow = mergeAllow(x.allow, y.allow),
           allowPreReleases = mergeAllow(x.allowPreReleases, y.allowPreReleases),
+          alwaysLatest = mergeIgnore(x.alwaysLatest, y.alwaysLatest),
           ignore = mergeIgnore(x.ignore, y.ignore),
           retracted = x.retracted |+| y.retracted,
           limit = x.limit.orElse(y.limit),

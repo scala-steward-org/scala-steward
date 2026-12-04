@@ -186,6 +186,14 @@ updates.retracted = [
 # Defaults to empty `[]` which mean Scala Steward will ignore all stable to pre-release update options.
 updates.allowPreReleases  = [ { groupId = "com.example", artifactId="foo" } ]
 
+# The dependencies which match the given patterns are updated directly to their latest version,
+# instead of first to the latest version of their current series (see the FAQ).
+# Pre-releases of a different series are still only proposed if allowed by `updates.allowPreReleases`.
+#
+# Each pattern must have `groupId`, and may have `artifactId` and `version`.
+# Defaults to empty `[]` which means Scala Steward updates all dependencies one series at a time.
+updates.alwaysLatest = [ { groupId = "com.example", artifactId="foo" } ]
+
 # If true, Scala Steward will also update projects on a Scala LTS version to Scala Next versions.
 # If false, projects on a Scala LTS version only get updates to other Scala LTS versions.
 # Default: false

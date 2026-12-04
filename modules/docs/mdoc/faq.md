@@ -21,6 +21,10 @@ and 3.0.0.
 Of course, once you merge a Scala Steward PR, you've updated your version,
 which can result in Scala Steward sending another PR making the next update.
 
+To skip the intermediate steps and always update a dependency directly to its
+latest version, add it to `updates.alwaysLatest` in your
+[repo-specific configuration](repo-specific-configuration.md).
+
 ## How can version updates be controlled
 
 You can control the update of individual dependencies or of all dependencies
