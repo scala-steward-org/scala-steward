@@ -38,7 +38,7 @@ import org.scalasteward.core.repoconfig.{
   RetractedArtifact,
   VulnerabilityCheckConfig
 }
-import org.scalasteward.core.update.UpdateAlg
+import org.scalasteward.core.update.{PruningAlg, UpdateAlg}
 import org.scalasteward.core.util.logger.LoggerOps
 import org.scalasteward.core.util.{Nel, UrlChecker}
 import org.scalasteward.core.vulnerability.{
@@ -68,13 +68,20 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
     for {
       _ <- logger.info(s"Nurture ${data.repo.show}")
       baseBranch <- cloneAndSync(data.repo, fork)
-      (grouped, notGrouped) = Update.groupByPullRequestGroup(
-        data.config.pullRequestsOrDefault.groupingOrDefault,
-        updates.toList
-      )
-      finalUpdates = Update.groupByGroupId(notGrouped) ++ grouped
+      finalUpdates = groupUpdates(data, updates)
       _ <- updateDependencies(data, fork.repo, baseBranch, finalUpdates)
     } yield ()
+
+  private[nurture] def groupUpdates(
+      data: RepoData,
+      updates: Nel[Update.ForArtifactId]
+  ): List[Update] = {
+    val (grouped, notGrouped) = Update.groupByPullRequestGroup(
+      data.config.pullRequestsOrDefault.groupingOrDefault,
+      updates.toList
+    )
+    Update.groupByGroupId(notGrouped) ++ grouped
+  }
 
   private def cloneAndSync(repo: Repo, fork: RepoOut): F[Branch] =
     for {
@@ -82,7 +89,7 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
       baseBranch <- forgeApiAlg.parentOrRepo(fork, config.doNotFork).map(_.default_branch)
     } yield baseBranch
 
-  private def updateDependencies(
+  private[nurture] def updateDependencies(
       data: RepoData,
       fork: Repo,
       baseBranch: Branch,
@@ -94,7 +101,14 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
       _ <- fs2.Stream
         .emits(updates)
         .evalMap { update =>
-          val updateBranch = git.branchFor(update, data.repo.branch)
+          // Depends only on the groupId and the config, so the branch of an open PR stays the
+          // same when other uses of the dependency or other artifacts of its group change.
+          val includeCurrentVersion = update.on(
+            update =
+              u => data.config.updatesOrDefault.tracksPullRequestsPerCurrentVersion(u.groupId),
+            grouped = _ => false
+          )
+          val updateBranch = git.branchFor(update, data.repo.branch, includeCurrentVersion)
           val updateData = UpdateData(data, fork, update, baseBranch, baseSha1, updateBranch)
           processUpdate(updateData)
         }
@@ -127,12 +141,39 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
 
   private def closeObsoletePullRequests(data: UpdateData, newNumber: PullRequestNumber): F[Unit] =
     data.update.on(
-      update = pullRequestService
-        .getObsoleteOpenPullRequests(data.repo, _)
-        .flatMap(_.traverse_(oldPr => closeObsoletePullRequest(data, newNumber, oldPr))),
+      update = update =>
+        pullRequestService
+          .getObsoleteOpenPullRequests(data.repo, isObsolete(data.repoData, update, _))
+          .flatMap(_.traverse_(oldPr => closeObsoletePullRequest(data, newNumber, oldPr))),
       // We don't support closing obsolete PRs for `GroupedUpdate`s
       grouped = _ => Applicative[F].unit
     )
+
+  // For groupIds in updates.allowOvertakingUpdates, several current versions of an artifact can
+  // have open PRs at once, on branches that include their current version. A PR for another
+  // current version is only obsolete once nothing uses that version anymore, and then also if
+  // it has the same target version, since its branch differs from the new one.
+  private def isObsolete(data: RepoData, update: Update.Single, old: Update.Single): Boolean =
+    if (
+      !data.config.updatesOrDefault.tracksPullRequestsPerCurrentVersion(update.groupId) ||
+      old.currentVersion === update.currentVersion
+    ) update.supersedes(old)
+    else
+      old.groupAndMainArtifactId == update.groupAndMainArtifactId &&
+      old.nextVersion <= update.nextVersion && !isUsed(data, old)
+
+  // Compares artifact names without cross-build suffixes, like branch names, so that a PR stays
+  // open when a use of its current version moves to another Scala binary version.
+  private def isUsed(data: RepoData, update: Update.Single): Boolean = {
+    val names = update.artifactIds.map(_.name)
+    data.cache.dependencyInfos.exists(_.value.exists { info =>
+      val dependency = info.dependency
+      !PruningAlg.ignoreDependency(info) &&
+      dependency.groupId === update.groupId &&
+      dependency.version === update.currentVersion &&
+      names.contains_(dependency.artifactId.name)
+    })
+  }
 
   private def closeObsoletePullRequest(
       data: UpdateData,

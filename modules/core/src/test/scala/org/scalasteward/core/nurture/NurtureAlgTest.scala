@@ -18,6 +18,7 @@ package org.scalasteward.core.nurture
 
 import better.files.File
 import cats.syntax.all.*
+import eu.timepit.refined.types.numeric.NonNegInt
 import io.circe.Json
 import io.circe.literal.*
 import munit.CatsEffectSuite
@@ -26,27 +27,45 @@ import org.http4s.dsl.Http4sDsl
 import org.http4s.{HttpApp, Request, Response}
 import org.scalasteward.core.TestInstances.*
 import org.scalasteward.core.TestSyntax.*
+import org.scalasteward.core.coursier.{CoursierAlg, DependencyMetadata}
 import org.scalasteward.core.data.{
+  Dependency,
   DependencyInfo,
   GroupId,
   ProcessResult,
   Repo,
   RepoData,
+  Resolver,
   Update,
   UpdateData
 }
+import org.scalasteward.core.forge.ForgeApiAlg
 import org.scalasteward.core.edit.EditAttempt.UpdateEdit
 import org.scalasteward.core.forge.data.{NewPullRequestData, PullRequestNumber}
-import org.scalasteward.core.git.{Branch, Commit}
+import org.scalasteward.core.git.{Branch, Commit, CommitMsg, Sha1}
 import org.scalasteward.core.mock.MockContext.context
 import org.scalasteward.core.mock.MockState.TraceEntry.{Cmd, Log}
-import org.scalasteward.core.mock.{GitHubAuth, MockConfig, MockEff, MockEffOps, MockState}
+import org.scalasteward.core.mock.MockForgeApiAlg.{MockForgeState, RepoState}
+import org.scalasteward.core.mock.{
+  GitHubAuth,
+  MockConfig,
+  MockEff,
+  MockEffOps,
+  MockForgeApiAlg,
+  MockState
+}
 import org.scalasteward.core.repoconfig.{
   ArtifactPattern,
+  PullRequestGroup,
+  PullRequestUpdateFilter,
+  PullRequestUpdateStrategy,
   PullRequestsConfig,
   RepoConfig,
+  UpdatePattern,
+  UpdatesConfig,
   VulnerabilityCheckConfig
 }
+import org.scalasteward.core.util.Nel
 import org.scalasteward.core.vulnerability.{
   ArtifactVulnerabilities,
   ClearOsvCache,
@@ -298,6 +317,561 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
       assertEquals(unableToBumpWarnings(state), Vector.empty)
     }
   }
+
+  private def catchUpNurtureAlg: NurtureAlg[MockEff] = {
+    import context.{
+      editAlg,
+      forgeRepoAlg,
+      gitAlg,
+      logger,
+      osvCache,
+      updateInfoUrlFinder,
+      urlChecker
+    }
+    implicit val testVulnerabilityCheckAlg
+        : org.scalasteward.core.vulnerability.VulnerabilityCheckAlg[MockEff] =
+      context.vulnerabilityCheckAlg
+    implicit val coursierAlg: CoursierAlg[MockEff] = new CoursierAlg[MockEff] {
+      override def getMetadata(
+          dependency: Dependency,
+          resolvers: List[Resolver]
+      ): MockEff[DependencyMetadata] = DependencyMetadata.empty.pure[MockEff]
+
+      override def getVersions(
+          dependency: Dependency,
+          resolver: Resolver
+      ): MockEff[List[org.scalasteward.core.data.Version]] =
+        List.empty[org.scalasteward.core.data.Version].pure[MockEff]
+    }
+    implicit val forgeApiAlg: ForgeApiAlg[MockEff] = MockForgeApiAlg.mockApiAlg
+    implicit val pullRequestService: PullRequestService[MockEff] =
+      new PullRequestService(context.pullRequestRepository, forgeApiAlg)
+    new NurtureAlg[MockEff](MockConfig.config.forgeCfg)
+  }
+
+  test("artifacts sharing a version stay in one PR when only one of them may overtake") {
+    val repo = Repo("nurture-alg", "shared-version")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val file = repoDir / "build.sbt"
+    val content =
+      """val exampleVersion = "1.0.0"
+        |libraryDependencies ++= Seq(
+        |  "org.example" % "core" % exampleVersion,
+        |  "org.example" % "http" % exampleVersion
+        |)""".stripMargin
+    val dependencies = List("core", "http").map(artifact => "org.example".g % artifact.a % "1.0.0")
+    val cache = dummyRepoCache.copy(dependencyInfos =
+      List(dependencies.map(DependencyInfo(_, List("build.sbt"))).withMavenCentral)
+    )
+    val allowHttp = UpdatePattern("org.example".g, Some("http"), None)
+    val repoConfig =
+      RepoConfig(updates = Some(UpdatesConfig(allowOvertakingUpdates = Some(List(allowHttp)))))
+    val data = RepoData(repo, cache, repoConfig)
+    val updates = dependencies.map(dependency => (dependency %> "2.0.0").single)
+    val branch = Branch("update/example-2.0.0-from-1.0.0")
+    val alg = catchUpNurtureAlg
+    val grouped = alg.groupUpdates(data, Nel.fromListUnsafe(updates))
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      // Also accept the branches of split PRs, so that splitting fails on the assertions below.
+      commandOutputs =
+        List(branch, Branch("update/example-2.0.0"), Branch("update/http-2.0.0-from-1.0.0"))
+          .map(branch => gitPush(repoDir, branch) -> Right(List.empty[String]))
+          .toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, file -> content)
+      state1 <- alg.updateDependencies(data, repo, master, grouped).runS(state0)
+      _ = assertEquals(grouped.size, 1)
+      _ = assertEquals(
+        state1.forgeState.repos(repo).prs.values.map(_.initialData.head).toList,
+        List(s"${repo.owner}:${branch.name}")
+      )
+      branchState <- context.gitAlg.checkoutBranch(repo, branch).runS(state1)
+    } yield assertEquals(branchState.files.get(file), Some(content.replace("1.0.0", "2.0.0")))
+  }
+
+  test("groupUpdates honors configured grouping for several lagging versions") {
+    val dependencies = List("3.1.6", "4.3.0", "4.4.0")
+      .map("org.awaitility".g % "awaitility".a % _)
+    val updates = dependencies.take(2).map(dependency => (dependency %> "4.4.0").single)
+    val cache = dummyRepoCache.copy(dependencyInfos =
+      List(dependencies.map(DependencyInfo(_, List("build.sbt"))).withMavenCentral)
+    )
+    val group = PullRequestGroup(
+      "awaitility",
+      None,
+      Nel.one(
+        PullRequestUpdateFilter(group = Some("org.awaitility"))
+          .getOrElse(fail("Invalid group filter"))
+      )
+    )
+    val data = RepoData(
+      Repo("nurture-alg", "configured-group"),
+      cache,
+      RepoConfig(pullRequests = Some(PullRequestsConfig(grouping = Some(List(group)))))
+    )
+    assertEquals(
+      catchUpNurtureAlg.groupUpdates(data, Nel.fromListUnsafe(updates)),
+      List(Update.Grouped("awaitility", None, updates))
+    )
+  }
+
+  for {
+    target <- List("4.4.0", "4.5.0")
+    strategy <- List(PullRequestUpdateStrategy.OnConflicts, PullRequestUpdateStrategy.Always)
+  } test(s"catch-up PRs stay independent for target $target with $strategy") {
+    val repo = Repo("nurture-alg", s"awaitility-$target-$strategy")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val versions = List("3.1.6", "4.3.0", "4.4.0")
+    val dependencies = versions.map("org.awaitility".g % "awaitility".a % _)
+    val files = versions.zipWithIndex.map { case (version, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""libraryDependencies += "org.awaitility" % "awaitility" % "$version" % Test"""
+    }
+    val cache = dummyRepoCache.copy(dependencyInfos = dependencies.zipWithIndex.map {
+      case (dependency, index) =>
+        List(DependencyInfo(dependency, List(s"sample-$index/build.sbt"))).withMavenCentral
+    })
+    val repoConfig = RepoConfig(
+      updates = Some(
+        UpdatesConfig(
+          allowOvertakingUpdates = Some(List(UpdatePattern("org.awaitility".g, None, None)))
+        )
+      ),
+      updatePullRequests = Some(strategy)
+    )
+    val data = RepoData(repo, cache, repoConfig)
+    val updates =
+      dependencies.filter(_.version < target.v).map(dependency => (dependency %> target).single)
+    val expectedBranches =
+      updates.map(update => Branch(s"update/awaitility-$target-from-${update.currentVersion}"))
+    val alg = catchUpNurtureAlg
+    val grouped = alg.groupUpdates(data, Nel.fromListUnsafe(updates))
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        expectedBranches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      state1 <- alg.updateDependencies(data, repo, master, grouped).runS(state0)
+      state2 <- alg.updateDependencies(data, repo, master, grouped).runS(state1)
+      _ = assertEquals(state2.forgeState.repos(repo).prs.size, updates.size)
+      _ = assertEquals(
+        state2.forgeState.repos(repo).prs.values.map(_.initialData.head).toSet,
+        expectedBranches.map(branch => s"${repo.owner}:${branch.name}").toSet
+      )
+      _ <- updates.zip(expectedBranches).zipWithIndex.traverse_ {
+        case ((update, branch), changedIndex) =>
+          for {
+            pr <- context.pullRequestRepository
+              .findLatestPullRequest(repo, update.crossDependency, update.nextVersion)
+              .runA(state2)
+            _ = assertEquals(pr.flatMap(_.updateBranch), Some(branch))
+            branchState <- context.gitAlg.checkoutBranch(repo, branch).runS(state2)
+            _ = files.zipWithIndex.foreach { case ((file, content), index) =>
+              val expected =
+                if (index == changedIndex) content.replace(versions(index), target) else content
+              assertEquals(branchState.files.get(file), Some(expected))
+            }
+          } yield ()
+      }
+      state3 <- context.gitAlg.checkoutBranch(repo, master).runS(state2)
+      firstPr <- context.pullRequestRepository
+        .findLatestPullRequest(repo, updates.head.crossDependency, updates.head.nextVersion)
+        .runA(state3)
+      state4 <- MockForgeApiAlg.mockApiAlg
+        .closePullRequest(repo, firstPr.flatMap(_.number).get)
+        .runS(state3)
+      state5 <- alg.updateDependencies(data, repo, master, grouped).runS(state4)
+    } yield {
+      assertEquals(state5.forgeState.repos(repo).prs.size, updates.size)
+      assertEquals(
+        state5.trace.collect {
+          case Log((_, message)) if message.startsWith("PR ") && message.endsWith(" is closed") =>
+            message
+        }.size,
+        1
+      )
+      assertEquals(unableToBumpWarnings(state5), Vector.empty)
+    }
+  }
+
+  test("catch-up PR branches stay stable when another use catches up") {
+    val repo = Repo("nurture-alg", "awaitility-stable-branches")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val awaitility = "org.awaitility".g % "awaitility".a
+    val files = List("4.3.0", "4.4.0").zipWithIndex.map { case (version, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""libraryDependencies += "org.awaitility" % "awaitility" % "$version" % Test"""
+    }
+    def data(sample0Version: String): RepoData = {
+      val versions = List(sample0Version, "4.4.0")
+      val cache =
+        dummyRepoCache.copy(dependencyInfos = versions.zipWithIndex.map { case (version, index) =>
+          List(
+            DependencyInfo(awaitility % version, List(s"sample-$index/build.sbt"))
+          ).withMavenCentral
+        })
+      val repoConfig = RepoConfig(updates =
+        Some(
+          UpdatesConfig(
+            allowOvertakingUpdates = Some(List(UpdatePattern("org.awaitility".g, None, None)))
+          )
+        )
+      )
+      RepoData(repo, cache, repoConfig)
+    }
+    val update430 = (awaitility % "4.3.0" %> "4.5.0").single
+    val update440 = (awaitility % "4.4.0" %> "4.5.0").single
+    // The 4.4.0 -> 4.5.0 update only overtakes once sample-0 uses 4.5.0.
+    val before = data("4.3.0")
+    val after = data("4.5.0")
+    val candidateBranches = List("", "-from-4.3.0", "-from-4.4.0")
+      .map(suffix => Branch(s"update/awaitility-4.5.0$suffix"))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs = candidateBranches
+        .map(branch => gitPush(repoDir, branch) -> Right(List.empty[String]))
+        .toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+    def prBranches(state: MockState): Set[String] =
+      state.forgeState.repos(repo).prs.values.map(_.initialData.head).toSet
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      updates0 = alg.groupUpdates(before, Nel.of(update430, update440))
+      state1 <- alg.updateDependencies(before, repo, master, updates0).runS(state0)
+      updates1 = alg.groupUpdates(after, Nel.of(update440))
+      state2 <- alg.updateDependencies(after, repo, master, updates1).runS(state1)
+    } yield {
+      assertEquals(prBranches(state2), prBranches(state1))
+      assertEquals(
+        prBranches(state2),
+        Set(
+          s"${repo.owner}:update/awaitility-4.5.0-from-4.3.0",
+          s"${repo.owner}:update/awaitility-4.5.0-from-4.4.0"
+        )
+      )
+    }
+  }
+
+  for {
+    (description, sample1Version, expectedOpen) <- List(
+      ("keeps the PR of a version still in use", "4.3.0", 2),
+      ("closes the PR of a version no longer in use", "4.3.1", 1)
+    )
+  } test(s"a catch-up PR $description") {
+    val repo = Repo("nurture-alg", s"awaitility-supersede-$sample1Version")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val awaitility = "org.awaitility".g % "awaitility".a
+    val files = List("3.1.6", "4.3.0").zipWithIndex.map { case (version, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""libraryDependencies += "org.awaitility" % "awaitility" % "$version" % Test"""
+    }
+    def data(versions: List[String]): RepoData = {
+      val cache =
+        dummyRepoCache.copy(dependencyInfos = versions.zipWithIndex.map { case (version, index) =>
+          List(
+            DependencyInfo(awaitility % version, List(s"sample-$index/build.sbt"))
+          ).withMavenCentral
+        })
+      val allowAwaitility = UpdatePattern("org.awaitility".g, None, None)
+      val repoConfig = RepoConfig(updates =
+        Some(UpdatesConfig(allowOvertakingUpdates = Some(List(allowAwaitility))))
+      )
+      RepoData(repo, cache, repoConfig)
+    }
+    // While 4.3.1 is the latest release, both samples get a PR for it. Once 4.4.0 is out,
+    // 3.1.6 selects 4.4.0, but 4.3.0 still prefers its patch release 4.3.1.
+    val available = List("4.3.0", "4.3.1", "4.4.0").map(_.v)
+    assertEquals("3.1.6".v.selectNext(available), Some("4.4.0".v))
+    assertEquals("4.3.0".v.selectNext(available), Some("4.3.1".v))
+    val before = data(List("3.1.6", "4.3.0"))
+    val after = data(List("3.1.6", sample1Version))
+    val firstUpdates = Nel.of(
+      (awaitility % "3.1.6" %> "4.3.1").single,
+      (awaitility % "4.3.0" %> "4.3.1").single
+    )
+    val catchUp = (awaitility % "3.1.6" %> "4.4.0").single
+    val branches = List("4.3.1-from-3.1.6", "4.3.1-from-4.3.0", "4.4.0-from-3.1.6")
+      .map(suffix => Branch(s"update/awaitility-$suffix"))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        branches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+    def openPrs(state: MockState): Set[String] =
+      state.forgeState
+        .repos(repo)
+        .prs
+        .values
+        .collect {
+          case pr if !pr.current.state.isClosed => pr.initialData.head
+        }
+        .toSet
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      state1 <- alg
+        .updateDependencies(before, repo, master, alg.groupUpdates(before, firstUpdates))
+        .runS(state0)
+      state2 <- alg
+        .updateDependencies(after, repo, master, alg.groupUpdates(after, Nel.one(catchUp)))
+        .runS(state1)
+    } yield {
+      assertEquals(openPrs(state1), branches.take(2).map(b => s"${repo.owner}:${b.name}").toSet)
+      val expected = branches.drop(3 - expectedOpen).map(b => s"${repo.owner}:${b.name}").toSet
+      assertEquals(openPrs(state2), expected)
+    }
+  }
+
+  test("a group's branch stays the same when one of its artifacts is updated elsewhere") {
+    val repo = Repo("nurture-alg", "group-branch-stable")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val core = "org.example".g % "core".a % "1.0.0"
+    val http = "org.example".g % "http".a % "1.0.0"
+    val files = List(core, http).zipWithIndex.map { case (dependency, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""libraryDependencies += "org.example" % "${dependency.artifactId.name}" % "1.0.0""""
+    }
+    val allowHttp = UpdatePattern("org.example".g, Some("http"), None)
+    val repoConfig =
+      RepoConfig(updates = Some(UpdatesConfig(allowOvertakingUpdates = Some(List(allowHttp)))))
+    def data(dependencies: List[Dependency], sha1: Sha1): RepoData = {
+      val cache = dummyRepoCache.copy(
+        sha1 = sha1,
+        dependencyInfos = dependencies.zipWithIndex.map { case (dependency, index) =>
+          List(DependencyInfo(dependency, List(s"sample-$index/build.sbt"))).withMavenCentral
+        }
+      )
+      RepoData(repo, cache, repoConfig)
+    }
+    val coreUpdate = (core %> "2.0.0").single
+    val httpUpdate = (http %> "2.0.0").single
+    // Also accept the branch of the remaining artifact, so that a rename fails the assertion.
+    val branches = List("-from-1.0.0", "").map(suffix => Branch(s"update/example-2.0.0$suffix"))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        branches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      before = data(List(core, http), dummySha1)
+      state1 <- alg
+        .updateDependencies(
+          before,
+          repo,
+          master,
+          alg.groupUpdates(before, Nel.of(coreUpdate, httpUpdate))
+        )
+        .runS(state0)
+      // Update http on the base branch, so that only core still needs the update.
+      state2 <- state1.addFiles(files(1)._1 -> files(1)._2.replace("1.0.0", "2.0.0"))
+      state3 <- context.gitAlg.commitAllIfDirty(repo, CommitMsg("Update http"), None).runS(state2)
+      sha1 <- context.gitAlg.latestSha1(repo, master).runA(state3)
+      after = data(List(core, http.copy(version = "2.0.0".v)), sha1)
+      state4 <- alg
+        .updateDependencies(after, repo, master, alg.groupUpdates(after, Nel.one(coreUpdate)))
+        .runS(state3)
+    } yield {
+      val expected = Set(s"${repo.owner}:${branches.head.name}")
+      assertEquals(openPullRequestBranches(state1, repo), expected)
+      assertEquals(openPullRequestBranches(state4, repo), expected)
+    }
+  }
+
+  test("a catch-up PR closes the PR of a replaced current version with the same target") {
+    val repo = Repo("nurture-alg", "replaced-current-version")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val file = repoDir / "build.sbt"
+    val content = """libraryDependencies += "org.awaitility" % "awaitility" % "3.1.6""""
+    val awaitility = "org.awaitility".g % "awaitility".a
+    val allowAwaitility = UpdatePattern("org.awaitility".g, None, None)
+    val repoConfig = RepoConfig(updates =
+      Some(UpdatesConfig(allowOvertakingUpdates = Some(List(allowAwaitility))))
+    )
+    def data(version: String, sha1: Sha1): RepoData = {
+      val dependencyInfos =
+        List(List(DependencyInfo(awaitility % version, List("build.sbt"))).withMavenCentral)
+      RepoData(
+        repo,
+        dummyRepoCache.copy(sha1 = sha1, dependencyInfos = dependencyInfos),
+        repoConfig
+      )
+    }
+    val previous = (awaitility % "3.1.6" %> "4.4.0").single
+    val replacement = (awaitility % "3.1.7" %> "4.4.0").single
+    val branches = List("3.1.6", "3.1.7").map(v => Branch(s"update/awaitility-4.4.0-from-$v"))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        branches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, file -> content)
+      before = data("3.1.6", dummySha1)
+      state1 <- alg
+        .updateDependencies(before, repo, master, alg.groupUpdates(before, Nel.one(previous)))
+        .runS(state0)
+      // Update 3.1.6 to 3.1.7 on the base branch, so that 3.1.6 is no longer used.
+      state2 <- state1.addFiles(file -> content.replace("3.1.6", "3.1.7"))
+      state3 <- context.gitAlg
+        .commitAllIfDirty(repo, CommitMsg("Update awaitility"), None)
+        .runS(state2)
+      sha1 <- context.gitAlg.latestSha1(repo, master).runA(state3)
+      after = data("3.1.7", sha1)
+      state4 <- alg
+        .updateDependencies(after, repo, master, alg.groupUpdates(after, Nel.one(replacement)))
+        .runS(state3)
+    } yield assertEquals(
+      openPullRequestBranches(state4, repo),
+      Set(s"${repo.owner}:${branches(1).name}")
+    )
+  }
+
+  test("a catch-up PR keeps the PR of a version that moved to another Scala binary version") {
+    val repo = Repo("nurture-alg", "scala-binary-version-change")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val lib213 = "org.example".g % ("lib", "lib_2.13").a
+    val lib3 = "org.example".g % ("lib", "lib_3").a
+    val files = List("1.0.0", "1.5.0").zipWithIndex.map { case (version, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""scalaVersion := "2.13.18"
+           |libraryDependencies += "org.example" %% "lib" % "$version"""".stripMargin
+    }
+    // One PR per run, so that the PR for 1.5.0 is only created after sample-0 moved to Scala 3.
+    val repoConfig = RepoConfig(updates =
+      Some(
+        UpdatesConfig(
+          allowOvertakingUpdates = Some(List(UpdatePattern("org.example".g, Some("lib"), None))),
+          limit = Some(NonNegInt.unsafeFrom(1))
+        )
+      )
+    )
+    def data(dependencies: List[Dependency], sha1: Sha1): RepoData = {
+      val cache = dummyRepoCache.copy(
+        sha1 = sha1,
+        dependencyInfos = dependencies.zipWithIndex.map { case (dependency, index) =>
+          List(DependencyInfo(dependency, List(s"sample-$index/build.sbt"))).withMavenCentral
+        }
+      )
+      RepoData(repo, cache, repoConfig)
+    }
+    val update100 = (lib213 % "1.0.0" %> "2.0.0").single
+    val update150 = (lib213 % "1.5.0" %> "2.0.0").single
+    val moved = (lib3 % "1.0.0" %> "2.0.0").single
+    val branches = List("1.0.0", "1.5.0").map(v => Branch(s"update/lib-2.0.0-from-$v"))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        branches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      before = data(List(lib213 % "1.0.0", lib213 % "1.5.0"), dummySha1)
+      state1 <- alg
+        .updateDependencies(
+          before,
+          repo,
+          master,
+          alg.groupUpdates(before, Nel.of(update100, update150))
+        )
+        .runS(state0)
+      _ = assertEquals(
+        openPullRequestBranches(state1, repo),
+        Set(s"${repo.owner}:${branches.head.name}")
+      )
+      // Move sample-0 to Scala 3, so that it uses lib_3 at the same version.
+      state2 <- state1.addFiles(files.head._1 -> files.head._2.replace("2.13.18", "3.3.7"))
+      state3 <- context.gitAlg.commitAllIfDirty(repo, CommitMsg("Use Scala 3"), None).runS(state2)
+      sha1 <- context.gitAlg.latestSha1(repo, master).runA(state3)
+      after = data(List(lib3 % "1.0.0", lib213 % "1.5.0"), sha1)
+      updates = alg.groupUpdates(after, Nel.of(moved, update150))
+      // The PR for 1.5.0 is created first and must not close the PR for 1.0.0.
+      _ = assertEquals(
+        updates.map(_.asSingleUpdates.map(_.currentVersion)),
+        List(List("1.5.0".v), List("1.0.0".v))
+      )
+      state4 <- alg.updateDependencies(after, repo, master, updates).runS(state3)
+      state5 <- alg.updateDependencies(after, repo, master, updates).runS(state4)
+    } yield assertEquals(
+      openPullRequestBranches(state5, repo),
+      branches.map(branch => s"${repo.owner}:${branch.name}").toSet
+    )
+  }
+
+  test("groupIds excluded by disallowOvertakingUpdates keep their branch names") {
+    val repo = Repo("nurture-alg", "disallowed-branch-names")
+    val repoDir = context.workspaceAlg.repoDir(repo).unsafeRunSync()
+    val lib = "org.example".g % "lib".a % "1.0.0"
+    val awaitility = "org.awaitility".g % "awaitility".a % "4.3.0"
+    val files = List(lib, awaitility).zipWithIndex.map { case (dependency, index) =>
+      repoDir / s"sample-$index/build.sbt" ->
+        s"""libraryDependencies += "${dependency.groupId}" % "${dependency.artifactId.name}" % "${dependency.version}""""
+    }
+    val repoConfig = RepoConfig(updates =
+      Some(
+        UpdatesConfig(
+          allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+          disallowOvertakingUpdates = Some(List(UpdatePattern("org.example".g, None, None)))
+        )
+      )
+    )
+    val cache = dummyRepoCache.copy(dependencyInfos = List(lib, awaitility).zipWithIndex.map {
+      case (dependency, index) =>
+        List(DependencyInfo(dependency, List(s"sample-$index/build.sbt"))).withMavenCentral
+    })
+    val data = RepoData(repo, cache, repoConfig)
+    val updates = Nel.of((lib %> "1.0.1").single, (awaitility %> "4.4.0").single)
+    val branches = List("update/lib-1.0.1", "update/awaitility-4.4.0-from-4.3.0").map(Branch(_))
+    val alg = catchUpNurtureAlg
+    val initial = MockState.empty.copy(
+      execCommands = true,
+      commandOutputs =
+        branches.map(branch => gitPush(repoDir, branch) -> Right(List.empty[String])).toMap,
+      forgeState = MockForgeState(Map(repo -> RepoState()))
+    )
+
+    for {
+      state0 <- initial.initGitRepo(repoDir, files*)
+      state1 <- alg
+        .updateDependencies(data, repo, master, alg.groupUpdates(data, updates))
+        .runS(state0)
+    } yield assertEquals(
+      openPullRequestBranches(state1, repo),
+      branches.map(branch => s"${repo.owner}:${branch.name}").toSet
+    )
+  }
+
+  private def openPullRequestBranches(state: MockState, repo: Repo): Set[String] =
+    state.forgeState
+      .repos(repo)
+      .prs
+      .values
+      .collect {
+        case pr if !pr.current.state.isClosed => pr.initialData.head
+      }
+      .toSet
 
   private val master = Branch("master")
 

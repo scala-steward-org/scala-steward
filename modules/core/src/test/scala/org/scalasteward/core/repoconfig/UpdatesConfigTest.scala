@@ -20,6 +20,7 @@ import cats.kernel.laws.discipline.MonoidTests
 import cats.syntax.all.*
 import munit.DisciplineSuite
 import org.scalasteward.core.TestInstances.*
+import org.scalasteward.core.TestSyntax.*
 import org.scalasteward.core.data.GroupId
 
 class UpdatesConfigTest extends DisciplineSuite {
@@ -93,6 +94,138 @@ class UpdatesConfigTest extends DisciplineSuite {
     val merged =
       UpdatesConfig(alwaysLatest = global.some) |+| UpdatesConfig(alwaysLatest = repo.some)
     assertEquals(merged.alwaysLatestOrDefault, global ++ repo)
+  }
+
+  test("combine: allowOvertakingUpdates prefers the repo config") {
+    def combine(
+        global: Option[List[UpdatePattern]],
+        repo: Option[List[UpdatePattern]]
+    ): List[UpdatePattern] = {
+      val merged = UpdatesConfig(allowOvertakingUpdates = global) |+|
+        UpdatesConfig(allowOvertakingUpdates = repo)
+      merged.allowOvertakingUpdatesOrDefault
+    }
+
+    assertEquals(combine(None, None), Nil)
+    assertEquals(combine(Some(List(a00)), None), List(a00))
+    assertEquals(combine(None, Some(List(b00))), List(b00))
+    assertEquals(combine(Some(List(a00)), Some(Nil)), Nil)
+    assertEquals(combine(Some(List(a00)), Some(List(b00))), List(b00))
+  }
+
+  test("allowOvertakingUpdates matches dependency patterns and target versions") {
+    val update = ("org.awaitility".g % "awaitility".a % "3.1.6" %> "4.4.0").single
+    val patterns = List(
+      UpdatePattern("org.awaitility".g, None, None),
+      UpdatePattern("org.*".g, Some("awaitility"), None),
+      UpdatePattern("*".g, None, None),
+      UpdatePattern("org.awaitility".g, Some("awaitility"), Some(VersionPattern(Some("4."))))
+    )
+    patterns.foreach { pattern =>
+      assert(
+        UpdatesConfig(allowOvertakingUpdates = Some(List(pattern)))
+          .isOvertakingUpdateAllowed(update)
+      )
+    }
+    val nonMatching = List(
+      UpdatePattern("org.example".g, None, None),
+      UpdatePattern("org.awaitility".g, Some("other"), None),
+      UpdatePattern("org.awaitility".g, None, Some(VersionPattern(Some("3."))))
+    )
+    nonMatching.foreach { pattern =>
+      assert(
+        !UpdatesConfig(allowOvertakingUpdates = Some(List(pattern)))
+          .isOvertakingUpdateAllowed(update)
+      )
+    }
+    assert(!UpdatesConfig().isOvertakingUpdateAllowed(update))
+  }
+
+  test("tracksPullRequestsPerCurrentVersion only depends on the groupId") {
+    def config(patterns: UpdatePattern*) =
+      UpdatesConfig(allowOvertakingUpdates = Some(patterns.toList))
+    val http = UpdatePattern("org.example".g, Some("http"), Some(VersionPattern(Some("2."))))
+    assert(config(http).tracksPullRequestsPerCurrentVersion("org.example".g))
+    assert(
+      config(UpdatePattern("org.*".g, None, None))
+        .tracksPullRequestsPerCurrentVersion("org.example".g)
+    )
+    assert(!config(http).tracksPullRequestsPerCurrentVersion("org.other".g))
+    assert(!UpdatesConfig().tracksPullRequestsPerCurrentVersion("org.example".g))
+  }
+
+  test("combine: disallowOvertakingUpdates prefers the repo config") {
+    def combine(
+        global: Option[List[UpdatePattern]],
+        repo: Option[List[UpdatePattern]]
+    ): List[UpdatePattern] = {
+      val merged = UpdatesConfig(disallowOvertakingUpdates = global) |+|
+        UpdatesConfig(disallowOvertakingUpdates = repo)
+      merged.disallowOvertakingUpdatesOrDefault
+    }
+
+    assertEquals(combine(None, None), Nil)
+    assertEquals(combine(Some(List(a00)), None), List(a00))
+    assertEquals(combine(None, Some(List(b00))), List(b00))
+    assertEquals(combine(Some(List(a00)), Some(Nil)), Nil)
+    assertEquals(combine(Some(List(a00)), Some(List(b00))), List(b00))
+  }
+
+  test("disallowOvertakingUpdates excludes updates from allowOvertakingUpdates") {
+    val scala = ("org.scala-lang".g % "scala-library".a % "2.12.21" %> "2.13.18").single
+    val awaitility = ("org.awaitility".g % "awaitility".a % "3.1.6" %> "4.4.0").single
+    def config(disallow: UpdatePattern*) = UpdatesConfig(
+      allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+      disallowOvertakingUpdates = Some(disallow.toList)
+    )
+    val excluding = List(
+      UpdatePattern("org.scala-lang".g, None, None),
+      UpdatePattern("org.scala-*".g, None, None),
+      UpdatePattern("org.scala-lang".g, Some("scala-library"), None),
+      UpdatePattern("org.scala-lang".g, None, Some(VersionPattern(Some("2.13."))))
+    )
+    excluding.foreach { pattern =>
+      assert(config(pattern).isOvertakingUpdateDisallowed(scala), pattern)
+      assert(!config(pattern).isOvertakingUpdateAllowed(scala), pattern)
+      assert(config(pattern).isOvertakingUpdateAllowed(awaitility), pattern)
+    }
+    val notExcluding = List(
+      UpdatePattern("org.scala-lang".g, Some("scala3-library"), None),
+      UpdatePattern("org.scala-lang".g, None, Some(VersionPattern(Some("3."))))
+    )
+    notExcluding.foreach { pattern =>
+      assert(config(pattern).isOvertakingUpdateAllowed(scala), pattern)
+    }
+    assert(config().isOvertakingUpdateAllowed(scala))
+    val onlyDisallow = UpdatesConfig(
+      disallowOvertakingUpdates = Some(List(UpdatePattern("org.example".g, None, None)))
+    )
+    assert(!onlyDisallow.isOvertakingUpdateAllowed(awaitility))
+  }
+
+  test("tracksPullRequestsPerCurrentVersion ignores groupIds excluded as a whole") {
+    def config(disallow: UpdatePattern*) = UpdatesConfig(
+      allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+      disallowOvertakingUpdates = Some(disallow.toList)
+    )
+    val scala = "org.scala-lang".g
+    assert(!config(UpdatePattern(scala, None, None)).tracksPullRequestsPerCurrentVersion(scala))
+    assert(
+      !config(UpdatePattern("org.scala-*".g, None, None)).tracksPullRequestsPerCurrentVersion(scala)
+    )
+    assert(
+      config(UpdatePattern(scala, None, None))
+        .tracksPullRequestsPerCurrentVersion("org.awaitility".g)
+    )
+    // Other artifacts or versions of the groupId may still overtake, so it stays tracked.
+    assert(
+      config(UpdatePattern(scala, Some("scala-library"), None))
+        .tracksPullRequestsPerCurrentVersion(scala)
+    )
+    assert(
+      config(UpdatePattern(scala, None, Some(VersionPattern(Some("2.13.")))))
+        .tracksPullRequestsPerCurrentVersion(scala)
+    )
   }
 
   test("mergeAllow: basic checks") {

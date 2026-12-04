@@ -26,10 +26,17 @@ package object git {
 
   val updateBranchPrefix = "update"
 
-  def branchFor(update: Update, baseBranch: Option[Branch] = None): Branch = {
+  def branchFor(
+      update: Update,
+      baseBranch: Option[Branch] = None,
+      includeCurrentVersion: Boolean = false
+  ): Branch = {
     val base = baseBranch.fold("")(branch => s"${branch.name}/")
     update.on(
-      update = u => Branch(s"$updateBranchPrefix/$base${u.name}-${u.nextVersion}"),
+      update = u => {
+        val suffix = if (includeCurrentVersion) s"-from-${u.currentVersion}" else ""
+        Branch(s"$updateBranchPrefix/$base${u.name}-${u.nextVersion}$suffix")
+      },
       grouped = g => {
         val hashString = Math.abs(g.updates.map(_.nextVersion).sortBy(_.value).hashCode()).toString
         val branch = s"$updateBranchPrefix/$base${g.name}"

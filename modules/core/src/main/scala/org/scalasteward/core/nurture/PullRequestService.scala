@@ -59,8 +59,11 @@ final class PullRequestService[F[_]](
     }
   }
 
-  def getObsoleteOpenPullRequests(repo: Repo, update: Update.Single): F[List[PullRequestData[Id]]] =
-    flatTraverseOpts(pullRequestRepository.getObsoleteOpenPullRequests(repo, update))(
+  def getObsoleteOpenPullRequests(
+      repo: Repo,
+      isObsolete: Update.Single => Boolean
+  ): F[List[PullRequestData[Id]]] =
+    flatTraverseOpts(pullRequestRepository.getObsoleteOpenPullRequests(repo, isObsolete))(
       refreshAndEnsureStillOpen(repo)
     )
 
