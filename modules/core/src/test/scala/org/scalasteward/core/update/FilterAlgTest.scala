@@ -32,6 +32,7 @@ import org.scalasteward.core.data.{
   CrossDependency,
   GroupId,
   Resolver,
+  SemVer,
   Version
 }
 import org.scalasteward.core.mock.MockContext.context.filterAlg
@@ -1009,5 +1010,84 @@ class FilterAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache 
       case _                                            => false
     })
     assert(clue(obtainedState.trace).contains(refinedTooRecent))
+  }
+
+  test("ignore update via config updates.ignore using version change") {
+    val config = RepoConfig(updates =
+      UpdatesConfig(ignore =
+        List(
+          UpdatePattern("*".g, None, VersionPattern(change = SemVer.Change.Major.some).some)
+        ).some
+      ).some
+    )
+
+    val major = ("com.example".g % "widgets".a % "1.0.0" %> Nel.of("2.1.0")).single
+    assertEquals(
+      localFilter(major, config, currentTime, cooldownExempt = None),
+      Left(IgnoredByConfig(major))
+    )
+
+    val minor = ("com.example".g % "widgets".a % "2.0.0" %> Nel.of("2.1.0")).single
+    assertEquals(
+      localFilter(minor, config, currentTime, cooldownExempt = None),
+      Right(minor.asSoleUpdate)
+    )
+
+    val earlyMajor = ("com.example".g % "widgets".a % "0.1.0" %> Nel.of("0.2.0")).single
+    assertEquals(
+      localFilter(earlyMajor, config, currentTime, cooldownExempt = None),
+      Left(IgnoredByConfig(earlyMajor))
+    )
+  }
+
+  test("select next candidate when version change filters out an earlier series") {
+    val config = RepoConfig(updates =
+      UpdatesConfig(allow =
+        List(
+          UpdatePattern("*".g, None, VersionPattern(change = SemVer.Change.Minor.some).some)
+        ).some
+      ).some
+    )
+
+    val update = ("com.example".g % "widgets".a % "1.0.0" %> Nel.of("1.0.1", "1.1.0")).single
+    assertEquals(
+      localFilter(update, config, currentTime, cooldownExempt = None),
+      Right(update.asSpecificUpdate("1.1.0".v))
+    )
+  }
+
+  test("dependencyOverrides can set a cooldown for major updates") {
+    val config = RepoConfig(
+      dependencyOverrides = List(
+        GroupRepoConfig(
+          cooldown = CooldownConfig(7.days).some,
+          dependency = UpdatePattern(
+            "com.example".g,
+            None,
+            VersionPattern(change = SemVer.Change.Major.some).some
+          )
+        )
+      ).some
+    )
+
+    val major =
+      ("com.example".g % "widgets".a % "1.0.0" %> VersionWithFirstSeen(
+        "2.0.0".v,
+        Some(Timestamp(9))
+      )).single
+    assertEquals(
+      localFilter(major, config, Timestamp(10), cooldownExempt = None),
+      Left(TooRecentForCooldown(major))
+    )
+
+    val minor =
+      ("com.example".g % "widgets".a % "1.0.0" %> VersionWithFirstSeen(
+        "1.1.0".v,
+        Some(Timestamp(9))
+      )).single
+    assertEquals(
+      localFilter(minor, config, Timestamp(10), cooldownExempt = None),
+      Right(minor.asSoleUpdate)
+    )
   }
 }
