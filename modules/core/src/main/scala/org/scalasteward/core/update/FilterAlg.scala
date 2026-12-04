@@ -253,7 +253,9 @@ object FilterAlg {
 
   def isScala3Lang(update: ArtifactUpdateCandidates): Boolean =
     scala3LangModules.exists { case (g, a) =>
-      (update.artifactForUpdate.groupId == g && update.artifactForUpdate.artifactId.name == a.name)
+      val name = update.artifactForUpdate.artifactId.name
+      // builds may declare these with `%` and an explicit suffix, like scala3-compiler_3
+      update.artifactForUpdate.groupId == g && (name == a.name || name == s"${a.name}_3")
     } || isScalaLibraryFor3(update)
 
   private def isScalaLibraryFor3(update: ArtifactUpdateCandidates): Boolean =
