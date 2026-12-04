@@ -87,6 +87,14 @@ class UpdatesConfigTest extends DisciplineSuite {
     assertEquals(combine(Some(false), Some(true)), true)
   }
 
+  test("combine: alwaysLatest is the union of both configs") {
+    val global = List(UpdatePattern(GroupId("org.example"), None, None))
+    val repo = List(UpdatePattern(GroupId("com.example"), Some("foo"), None))
+    val merged =
+      UpdatesConfig(alwaysLatest = global.some) |+| UpdatesConfig(alwaysLatest = repo.some)
+    assertEquals(merged.alwaysLatestOrDefault, global ++ repo)
+  }
+
   test("mergeAllow: basic checks") {
     assertEquals(UpdatesConfig.mergeAllow(Nil.some, Nil.some), Nil.some)
     assertEquals(UpdatesConfig.mergeAllow(List(a00).some, Nil.some), List(a00).some)

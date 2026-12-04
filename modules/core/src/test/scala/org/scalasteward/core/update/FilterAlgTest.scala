@@ -148,6 +148,22 @@ class FilterAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache 
     )
   }
 
+  test("localFilter: update to the latest version via config updates.alwaysLatest") {
+    val update = ("io.example".g % "foo".a % "0.0.98" %> Nel.of("0.0.99", "0.1.0")).single
+    val configWithAlwaysLatest = RepoConfig(updates =
+      UpdatesConfig(alwaysLatest = List(UpdatePattern("io.example".g, None, None)).some).some
+    )
+
+    assertEquals(
+      localFilter(update, config, currentTime, cooldownExempt = None),
+      Right(update.asSpecificUpdate("0.0.99".v))
+    )
+    assertEquals(
+      localFilter(update, configWithAlwaysLatest, currentTime, cooldownExempt = None),
+      Right(update.asSpecificUpdate("0.1.0".v))
+    )
+  }
+
   test("ignore update via config updates.ignore") {
     val config = RepoConfig(updates =
       UpdatesConfig(ignore =

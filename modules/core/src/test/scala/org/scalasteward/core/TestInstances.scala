@@ -171,6 +171,7 @@ object TestInstances {
         pin <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         allow <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         allowPreReleases <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
+        alwaysLatest <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         ignore <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         limit <- Arbitrary.arbitrary[Option[NonNegInt]]
         fileExtensions <- Arbitrary.arbitrary[Option[List[String]]]
@@ -180,6 +181,7 @@ object TestInstances {
         pin = Some(pin),
         allow = Some(allow),
         allowPreReleases = Some(allowPreReleases),
+        alwaysLatest = Some(alwaysLatest),
         ignore = Some(ignore),
         limit = limit,
         fileExtensions = fileExtensions,

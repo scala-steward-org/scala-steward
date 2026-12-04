@@ -285,8 +285,10 @@ object FilterAlg {
   ): Either[RejectionReason, Update.ForArtifactId] = {
     val newerVersions = update.newerVersions.toList
     val allowPreReleases = repoConfig.updatesOrDefault.preRelease(update).isRight
+    val alwaysLatest = repoConfig.updatesOrDefault.isAlwaysLatest(update)
 
-    update.artifactForUpdate.currentVersion.selectNext(newerVersions, allowPreReleases) match {
+    update.artifactForUpdate.currentVersion
+      .selectNext(newerVersions, allowPreReleases, alwaysLatest) match {
       case Some(next) => Right(update.asSpecificUpdate(nextVersion = next))
       case None       => Left(NoSuitableNextVersion(update))
     }

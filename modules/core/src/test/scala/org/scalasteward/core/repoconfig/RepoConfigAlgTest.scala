@@ -58,6 +58,7 @@ class RepoConfigAlgTest extends FunSuite {
          |  { groupId = "eu.timepit", version = { prefix = "0.", change = "minor" } }
          |]
          |updates.allowPreReleases = [ { groupId = "eu.timepit" } ]
+         |updates.alwaysLatest = [ { groupId = "org.example", artifactId = "foo" } ]
          |updates.allowScalaNext = true
          |updates.limit = 4
          |updates.fileExtensions = [ ".txt" ]
@@ -164,6 +165,7 @@ class RepoConfigAlgTest extends FunSuite {
           )
         ).some,
         allowPreReleases = List(UpdatePattern("eu.timepit".g, None, None)).some,
+        alwaysLatest = List(UpdatePattern("org.example".g, Some("foo"), None)).some,
         limit = Some(NonNegInt.unsafeFrom(4)),
         fileExtensions = Some(List(".txt")),
         allowScalaNext = Some(true)
