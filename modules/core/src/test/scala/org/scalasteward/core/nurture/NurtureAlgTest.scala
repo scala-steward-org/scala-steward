@@ -296,6 +296,9 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
     (new NurtureAlg[MockEff](MockConfig.config.forgeCfg), pullRequestService)
   }
 
+  private val closeNoLongerNeededEnabled: RepoConfig =
+    RepoConfig(pullRequests = Some(PullRequestsConfig(closeNoLongerNeeded = Some(true))))
+
   /** Everything needed to run `closeNoLongerNeededPullRequests` against a repo that has an open
     * Steward PR for `update` while its base branch has the same artifact at `baseVersions` (none
     * means the dependency was removed).
@@ -305,7 +308,7 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
       update: Update.ForArtifactId,
       baseVersions: List[String],
       branchAuthors: List[String],
-      repoConfig: RepoConfig = RepoConfig(),
+      repoConfig: RepoConfig = closeNoLongerNeededEnabled,
       emptyScan: Boolean = false,
       pendingUpdates: List[Update.ForArtifactId] = Nil,
       moreDependencies: List[Dependency] = Nil,
@@ -513,18 +516,24 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
     assert(!fixture.deletedRemoteBranch(state))
   }
 
-  test("closeNoLongerNeededPullRequests can be disabled with pullRequests.closeNoLongerNeeded") {
-    val fixture = new NoLongerNeededFixture(
-      "disabled",
-      (thingA %> "2.0.0").single,
-      List("2.0.0"),
-      List("Bot Doe"),
+  List(
+    "by default" -> RepoConfig(),
+    "if pullRequests.closeNoLongerNeeded is false" ->
       RepoConfig(pullRequests = Some(PullRequestsConfig(closeNoLongerNeeded = Some(false))))
-    )
-    val (_, (comments, prState, _)) = fixture.run(runs = 1)
+  ).zipWithIndex.foreach { case ((clue, repoConfig), index) =>
+    test(s"closeNoLongerNeededPullRequests does nothing $clue") {
+      val fixture = new NoLongerNeededFixture(
+        s"disabled-$index",
+        (thingA %> "2.0.0").single,
+        List("2.0.0"),
+        List("Bot Doe"),
+        repoConfig
+      )
+      val (_, (comments, prState, _)) = fixture.run(runs = 1)
 
-    assertEquals(prState, PullRequestState.Open)
-    assertEquals(comments, List.empty)
+      assertEquals(prState, PullRequestState.Open)
+      assertEquals(comments, List.empty)
+    }
   }
 
   test("commentForBeingNoLongerNeeded lists the versions found, sorted") {

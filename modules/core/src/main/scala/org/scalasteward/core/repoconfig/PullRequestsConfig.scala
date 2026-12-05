@@ -57,7 +57,7 @@ final case class PullRequestsConfig(
 
 object PullRequestsConfig {
   val defaultFrequency: PullRequestFrequency = PullRequestFrequency.Asap
-  val defaultCloseNoLongerNeeded: Boolean = true
+  val defaultCloseNoLongerNeeded: Boolean = false
 
   implicit val pullRequestsConfigEq: Eq[PullRequestsConfig] =
     Eq.fromUniversalEquals
@@ -88,9 +88,7 @@ object PullRequestsConfig {
             implicit val booleanOrMonoid: Monoid[Boolean] = Monoid.instance(false, _ || _)
             x.draft |+| y.draft
           },
-          // The repo config (right) wins over the global config (left) so that an instance can
-          // roll this out gradually: disabled globally, enabled per repo.
-          closeNoLongerNeeded = y.closeNoLongerNeeded.orElse(x.closeNoLongerNeeded)
+          closeNoLongerNeeded = x.closeNoLongerNeeded.orElse(y.closeNoLongerNeeded)
         )
     )
 }
