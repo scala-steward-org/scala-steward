@@ -128,6 +128,12 @@ pullRequests.customLabels = [ "dependencies", "scala" ]
 # Defaults to false (PRs are not raised in draft).
 pullRequests.draft = true
 
+# pullRequests.closeNoLongerNeeded controls whether Scala Steward closes its own PRs once the
+# base branch no longer needs them: it already contains the proposed version or a newer one,
+# or the dependency was removed from the build.
+# Defaults to false (such PRs stay open until somebody closes them).
+pullRequests.closeNoLongerNeeded = true
+
 # Only these dependencies which match the given patterns are updated.
 #
 # Each pattern must have `groupId`, and may have `artifactId` and `version`.
