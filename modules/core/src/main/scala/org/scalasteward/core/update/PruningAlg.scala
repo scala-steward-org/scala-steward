@@ -60,11 +60,31 @@ final class PruningAlg[F[_]](implicit
     val repoCache = data.cache
     val repoConfig = data.config
     val depsWithoutResolvers = dependencies.map(_.value).distinct
+
+    def pruneUpdates(updates: List[Update.ForArtifactId]): F[List[Update.ForArtifactId]] =
+      updates.traverseFilter { update =>
+        if (
+          !isOvertakingUpdate(depsWithoutResolvers, update) ||
+          repoConfig.updatesOrDefault.isOvertakingUpdateAllowed(update)
+        ) F.pure(Some(update))
+        else {
+          val hint =
+            if (repoConfig.updatesOrDefault.isOvertakingUpdateDisallowed(update))
+              "excluded by updates.disallowOvertakingUpdates"
+            else "to let it catch up, add this dependency to updates.allowOvertakingUpdates"
+          logger
+            .info(
+              s"Ignore ${update.show} (reason: would overtake another version used in this repository; $hint)"
+            )
+            .as(None)
+        }
+      }
+
     for {
       _ <- logger.info(s"Find updates for ${repo.show}")
       updates0 <- updateAlg
         .findUpdates(dependencies, repoConfig, None)
-        .map(removeOvertakingUpdates(depsWithoutResolvers, _))
+        .flatMap(pruneUpdates)
       updateStates0 <- findAllUpdateStates(repo, repoCache, depsWithoutResolvers, updates0)
       outdatedDeps = collectOutdatedDependencies(updateStates0)
       res <- {
@@ -72,7 +92,7 @@ final class PruningAlg[F[_]](implicit
         else
           for {
             freshUpdates <- ensureFreshUpdates(repoConfig, dependencies, outdatedDeps, updates0)
-              .map(removeOvertakingUpdates(depsWithoutResolvers, _))
+              .flatMap(pruneUpdates)
             freshStates <- findAllUpdateStates(repo, repoCache, depsWithoutResolvers, freshUpdates)
           } yield (freshStates, freshUpdates)
       }
@@ -241,17 +261,15 @@ object PruningAlg {
     info.filesContainingVersion.isEmpty ||
       FilterAlg.isDependencyConfigurationIgnored(info.dependency)
 
-  def removeOvertakingUpdates(
+  def isOvertakingUpdate(
       dependencies: List[Dependency],
-      updates: List[Update.ForArtifactId]
-  ): List[Update.ForArtifactId] =
-    updates.filterNot { update =>
-      dependencies.exists { dependency =>
-        dependency.groupId === update.groupId &&
-        dependency.artifactId === update.artifactId && {
-          dependency.version > update.currentVersion &&
-          dependency.version <= update.nextVersion
-        }
+      update: Update.ForArtifactId
+  ): Boolean =
+    dependencies.exists { dependency =>
+      dependency.groupId === update.groupId &&
+      dependency.artifactId === update.artifactId && {
+        dependency.version > update.currentVersion &&
+        dependency.version <= update.nextVersion
       }
     }
 

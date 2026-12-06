@@ -133,7 +133,10 @@ class PullRequestServiceTest extends FunSuite {
   test("getObsoleteOpenPullRequests() does not return externally-closed PRs") {
     val (obsoleteOpenPrsA, obsoleteOpenPrsB) = withTestRepo { testRepo =>
       def getObsoleteOpenPrsForUpdating(dependency: Dependency) =
-        service.getObsoleteOpenPullRequests(testRepo.repo, (dependency %> "3.0.0").single)
+        service.getObsoleteOpenPullRequests(
+          testRepo.repo,
+          (dependency %> "3.0.0").single.supersedes
+        )
 
       for {
         initialPrA <- createPrFor(testRepo.updateDataFor((dependencyA %> "2.0.0").single))

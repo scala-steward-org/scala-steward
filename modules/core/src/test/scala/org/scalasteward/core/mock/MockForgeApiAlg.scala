@@ -109,7 +109,7 @@ object MockForgeApiAlg {
         number: PullRequestNumber,
         repo: Repo,
         data: NewPullRequestData
-    ): MockEff[Unit] = ???
+    ): MockEff[Unit] = modifyRepo(repo, _.updatePullRequest(number, data)).map(_ => ())
 
     override def getBranch(repo: Repo, branch: Branch): MockEff[BranchOut] = ???
 
@@ -119,6 +119,6 @@ object MockForgeApiAlg {
         repo: Repo,
         number: PullRequestNumber,
         comment: String
-    ): MockEff[Comment] = ???
+    ): MockEff[Comment] = Kleisli.pure(Comment(comment))
   }
 }

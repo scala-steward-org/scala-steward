@@ -60,6 +60,8 @@ class RepoConfigAlgTest extends FunSuite {
          |updates.allowPreReleases = [ { groupId = "eu.timepit" } ]
          |updates.alwaysLatest = [ { groupId = "org.example", artifactId = "foo" } ]
          |updates.allowScalaNext = true
+         |updates.allowOvertakingUpdates = [ { groupId = "eu.timepit" } ]
+         |updates.disallowOvertakingUpdates = [ { groupId = "eu.timepit", artifactId = "refined" } ]
          |updates.limit = 4
          |updates.fileExtensions = [ ".txt" ]
          |pullRequests.frequency = "@weekly"
@@ -168,7 +170,9 @@ class RepoConfigAlgTest extends FunSuite {
         alwaysLatest = List(UpdatePattern("org.example".g, Some("foo"), None)).some,
         limit = Some(NonNegInt.unsafeFrom(4)),
         fileExtensions = Some(List(".txt")),
-        allowScalaNext = Some(true)
+        allowScalaNext = Some(true),
+        allowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, None, None))),
+        disallowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, Some("refined"), None)))
       ).some,
       commits = CommitsConfig(
         message = Some("Update ${artifactName} from ${currentVersion} to ${nextVersion}")
@@ -233,6 +237,16 @@ class RepoConfigAlgTest extends FunSuite {
     val config = RepoConfigAlg.parseRepoConfig(content)
     val expected = RepoConfig(updatePullRequests = Some(PullRequestUpdateStrategy.OnConflicts))
     assertEquals(config, Right(expected))
+  }
+
+  test("config with 'updates.allowOvertakingUpdates = []'") {
+    val config = RepoConfigAlg.parseRepoConfig("updates.allowOvertakingUpdates = []")
+    val expected = RepoConfig(updates = Some(UpdatesConfig(allowOvertakingUpdates = Some(Nil))))
+    assertEquals(config, Right(expected))
+  }
+
+  test("allowOvertakingUpdates rejects a boolean instead of dependency patterns") {
+    assert(RepoConfigAlg.parseRepoConfig("updates.allowOvertakingUpdates = true").isLeft)
   }
 
   test("config with 'updatePullRequests = never'") {

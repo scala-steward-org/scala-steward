@@ -348,7 +348,21 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
     assertEquals(state, expected)
   }
 
-  test("needsAttention: no overtaking updates") {
+  for {
+    (description, updatesConfig, hint) <- List(
+      ("", None, "to let it catch up, add this dependency to updates.allowOvertakingUpdates"),
+      (
+        " if excluded",
+        Some(
+          UpdatesConfig(
+            allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+            disallowOvertakingUpdates = Some(List(UpdatePattern("org.scala-lang".g, None, None)))
+          )
+        ),
+        "excluded by updates.disallowOvertakingUpdates"
+      )
+    )
+  } test(s"needsAttention: no overtaking updates$description") {
     val repo = Repo("pruning-test", "repo5")
     val repoCache = dummyRepoCache.copy(dependencyInfos =
       List(
@@ -361,7 +375,7 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
         )
       )
     )
-    val data = RepoData(repo, repoCache, RepoConfig.empty)
+    val data = RepoData(repo, repoCache, RepoConfig(updates = updatesConfig))
     val versionsFile =
       config.workspace / "store/versions/v2/https/repo5.org/maven/org/scala-lang/scala-library/versions.json"
     val versionsContent =
@@ -374,9 +388,179 @@ class PruningAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache
           |}""".stripMargin
     (for {
       initial <- MockState.empty.addFiles(versionsFile -> versionsContent)
-      // This should not propose an update from 2.12.13 to 2.13.5.
+      // This should not propose an update from 2.12.14 to 2.13.5.
+      stateAndUpdates <- pruningAlg.needsAttention(data).runSA(initial)
+    } yield {
+      val (state, updateStates) = stateAndUpdates
+      assertEquals(updateStates, None)
+      val hints = state.trace.collect {
+        case Log((_, message)) if message.contains("OvertakingUpdates") => message
+      }
+      assertEquals(
+        hints,
+        Vector(
+          s"Ignore org.scala-lang:scala-library : 2.12.14 -> 2.13.5 (reason: would overtake another version used in this repository; $hint)"
+        )
+      )
+    }).unsafeRunSync()
+  }
+
+  private val awaitilityPatterns = Some(List(UpdatePattern("org.awaitility".g, None, None)))
+
+  private def awaitilityUpdates(
+      currentVersion: String,
+      updatesConfig: UpdatesConfig = UpdatesConfig(),
+      latestVersion: String = "4.4.0"
+  ): List[(String, String)] =
+    awaitilityUpdatesForVersions(List(currentVersion), updatesConfig, latestVersion)
+
+  private def awaitilityUpdatesForVersions(
+      currentVersions: List[String],
+      updatesConfig: UpdatesConfig,
+      latestVersion: String = "4.4.0",
+      includeScala: Boolean = false
+  ): List[(String, String)] = {
+    val repo = Repo("pruning-test", "awaitility")
+    val resolver = MavenRepository("public", "https://awaitility.test/maven/", None, None)
+    val dependencies = (currentVersions :+ "4.4.0").map { version =>
+      "org.awaitility".g % "awaitility".a % version % "test"
+    } ++ Option
+      .when(includeScala) {
+        List("2.12.14", "2.13.5").map("org.scala-lang".g % "scala-library".a % _)
+      }
+      .toList
+      .flatten
+    val repoCache = dummyRepoCache.copy(dependencyInfos = dependencies.zipWithIndex.map {
+      case (dependency, index) =>
+        Scope(
+          List(DependencyInfo(dependency, List(s"sample-$index/build.sbt"))),
+          List(resolver)
+        )
+    })
+    val data = RepoData(repo, repoCache, RepoConfig(updates = Some(updatesConfig)))
+    val versionsFile = config.workspace /
+      "store/versions/v2/https/awaitility.test/maven/org/awaitility/awaitility/versions.json"
+    val versionsContent = Json
+      .obj(
+        "updatedAt" -> Json.fromLong(9999999999999L),
+        "versions" -> Json.fromValues(
+          (currentVersions ++ List("4.4.0", latestVersion)).distinct.map(Json.fromString)
+        )
+      )
+      .noSpaces
+    val scalaVersionsFile = config.workspace /
+      "store/versions/v2/https/awaitility.test/maven/org/scala-lang/scala-library/versions.json"
+    val scalaVersionsContent =
+      """{"updatedAt":9999999999999,"versions":["2.12.14","2.13.5"]}"""
+
+    (for {
+      initial <- MockState.empty.addFiles(
+        versionsFile -> versionsContent,
+        scalaVersionsFile -> scalaVersionsContent
+      )
       updateStates <- pruningAlg.needsAttention(data).runA(initial)
-    } yield assertEquals(updateStates, None)).unsafeRunSync()
+    } yield updateStates.toList
+      .flatMap(_.toList)
+      .map(state => state.update.currentVersion.value -> state.update.nextVersion.value)
+      .sorted).unsafeRunSync()
+  }
+
+  List("3.1.6", "4.3.0").foreach { currentVersion =>
+    test(
+      s"needsAttention: reaching an existing version from $currentVersion is blocked by default"
+    ) {
+      assertEquals(awaitilityUpdates(currentVersion), Nil)
+    }
+
+    test(s"needsAttention: explicitly disallow reaching an existing version from $currentVersion") {
+      val updatesConfig = UpdatesConfig(allowOvertakingUpdates = Some(Nil))
+      assertEquals(awaitilityUpdates(currentVersion, updatesConfig), Nil)
+    }
+
+    test(s"needsAttention: allow reaching an existing version from $currentVersion after refresh") {
+      val updatesConfig = UpdatesConfig(allowOvertakingUpdates = awaitilityPatterns)
+      assertEquals(
+        awaitilityUpdates(currentVersion, updatesConfig),
+        List(currentVersion -> "4.4.0")
+      )
+    }
+  }
+
+  test("needsAttention: allow passing an existing version") {
+    val updatesConfig = UpdatesConfig(allowOvertakingUpdates = awaitilityPatterns)
+    assertEquals(
+      awaitilityUpdates("4.3.0", latestVersion = "4.5.0"),
+      List("4.4.0" -> "4.5.0")
+    )
+    assertEquals(
+      awaitilityUpdates("4.3.0", updatesConfig, latestVersion = "4.5.0"),
+      List("4.3.0" -> "4.5.0", "4.4.0" -> "4.5.0")
+    )
+  }
+
+  test("needsAttention: overtaking opt-in still respects pins") {
+    val updatesConfig = UpdatesConfig(
+      allowOvertakingUpdates = awaitilityPatterns,
+      pin = Some(
+        List(
+          UpdatePattern("org.awaitility".g, Some("awaitility"), Some(VersionPattern(Some("4."))))
+        )
+      )
+    )
+    assertEquals(
+      awaitilityUpdates("4.3.0", updatesConfig, latestVersion = "5.0.0"),
+      List("4.3.0" -> "4.4.0")
+    )
+  }
+
+  test("needsAttention: overtaking opt-in still respects allow rules") {
+    val updatesConfig = UpdatesConfig(
+      allowOvertakingUpdates = awaitilityPatterns,
+      allow = Some(List(UpdatePattern("org.example".g, None, None)))
+    )
+    assertEquals(awaitilityUpdates("4.3.0", updatesConfig), Nil)
+  }
+
+  test("needsAttention: overtaking opt-in still respects ignore rules") {
+    val updatesConfig = UpdatesConfig(
+      allowOvertakingUpdates = awaitilityPatterns,
+      ignore = Some(List(UpdatePattern("org.awaitility".g, Some("awaitility"), None)))
+    )
+    assertEquals(awaitilityUpdates("4.3.0", updatesConfig), Nil)
+  }
+
+  test("needsAttention: several lagging versions are discovered together") {
+    val versions = List("3.1.6", "4.3.0")
+    assertEquals(awaitilityUpdatesForVersions(versions, UpdatesConfig()), Nil)
+    assertEquals(
+      awaitilityUpdatesForVersions(
+        versions,
+        UpdatesConfig(allowOvertakingUpdates = awaitilityPatterns),
+        includeScala = true
+      ),
+      List("3.1.6" -> "4.4.0", "4.3.0" -> "4.4.0")
+    )
+  }
+
+  test("needsAttention: parallel Scala lines require their own overtaking opt-in") {
+    val updatesConfig = UpdatesConfig(
+      allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None)))
+    )
+    assertEquals(
+      awaitilityUpdatesForVersions(List("4.3.0"), updatesConfig, includeScala = true),
+      List("2.12.14" -> "2.13.5", "4.3.0" -> "4.4.0")
+    )
+  }
+
+  test("needsAttention: excluding Scala from a wildcard opt-in keeps its parallel lines") {
+    val updatesConfig = UpdatesConfig(
+      allowOvertakingUpdates = Some(List(UpdatePattern("*".g, None, None))),
+      disallowOvertakingUpdates = Some(List(UpdatePattern("org.scala-lang".g, None, None)))
+    )
+    assertEquals(
+      awaitilityUpdatesForVersions(List("4.3.0"), updatesConfig, includeScala = true),
+      List("4.3.0" -> "4.4.0")
+    )
   }
 
   test("needsAttention: repo frequency (monthly) with zero frequencySpread") {
