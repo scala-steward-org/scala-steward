@@ -88,7 +88,8 @@ object PullRequestsConfig {
             implicit val booleanOrMonoid: Monoid[Boolean] = Monoid.instance(false, _ || _)
             x.draft |+| y.draft
           },
-          closeNoLongerNeeded = x.closeNoLongerNeeded.orElse(y.closeNoLongerNeeded)
+          // The repo config (right) wins over the global config (left).
+          closeNoLongerNeeded = y.closeNoLongerNeeded.orElse(x.closeNoLongerNeeded)
         )
     )
 }

@@ -131,6 +131,7 @@ pullRequests.draft = true
 # pullRequests.closeNoLongerNeeded controls whether Scala Steward closes its own PRs once the
 # base branch no longer needs them: it already contains the proposed version or a newer one,
 # or the dependency was removed from the build.
+# The repository value replaces the global value.
 # Defaults to false (such PRs stay open until somebody closes them).
 pullRequests.closeNoLongerNeeded = true
 

@@ -34,7 +34,7 @@ class PullRequestsConfigTest extends DisciplineSuite {
     assert((draftUnset |+| draftUnset).draft === None)
   }
 
-  test("closeNoLongerNeeded defaults to false and the global config (left) wins if it is set") {
+  test("closeNoLongerNeeded defaults to false and the repo config (right) wins if it is set") {
     val unset = PullRequestsConfig()
     val disabled = PullRequestsConfig(closeNoLongerNeeded = Some(false))
     val enabled = PullRequestsConfig(closeNoLongerNeeded = Some(true))
@@ -43,8 +43,10 @@ class PullRequestsConfigTest extends DisciplineSuite {
     assert(!(unset |+| unset).closeNoLongerNeededOrDefault)
     assert((unset |+| enabled).closeNoLongerNeededOrDefault)
     assert((enabled |+| unset).closeNoLongerNeededOrDefault)
-    assert((enabled |+| disabled).closeNoLongerNeededOrDefault)
-    assert(!(disabled |+| enabled).closeNoLongerNeededOrDefault)
+    assert(!(enabled |+| disabled).closeNoLongerNeededOrDefault)
+    assert((disabled |+| enabled).closeNoLongerNeededOrDefault)
+    assert(!(disabled |+| unset).closeNoLongerNeededOrDefault)
+    assert(!(unset |+| disabled).closeNoLongerNeededOrDefault)
   }
 
   test("skipFrequencyForVulnerabilityCheck defaults to true") {
