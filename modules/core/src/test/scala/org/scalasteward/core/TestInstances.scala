@@ -179,20 +179,26 @@ object TestInstances {
         pin <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         allow <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         allowPreReleases <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
+        alwaysLatest <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         ignore <- smallListOf(4, Arbitrary.arbitrary[UpdatePattern])
         limit <- Arbitrary.arbitrary[Option[NonNegInt]]
         fileExtensions <- Arbitrary.arbitrary[Option[List[String]]]
         cooldown <- Arbitrary.arbitrary[Option[CooldownConfig]]
         allowScalaNext <- Arbitrary.arbitrary[Option[Boolean]]
+        allowOvertakingUpdates <- Gen.option(smallListOf(4, Arbitrary.arbitrary[UpdatePattern]))
+        disallowOvertakingUpdates <- Gen.option(smallListOf(4, Arbitrary.arbitrary[UpdatePattern]))
       } yield UpdatesConfig(
         pin = Some(pin),
         allow = Some(allow),
         allowPreReleases = Some(allowPreReleases),
+        alwaysLatest = Some(alwaysLatest),
         ignore = Some(ignore),
         limit = limit,
         fileExtensions = fileExtensions,
         cooldown = cooldown,
-        allowScalaNext = allowScalaNext
+        allowScalaNext = allowScalaNext,
+        allowOvertakingUpdates = allowOvertakingUpdates,
+        disallowOvertakingUpdates = disallowOvertakingUpdates
       )
     )
 

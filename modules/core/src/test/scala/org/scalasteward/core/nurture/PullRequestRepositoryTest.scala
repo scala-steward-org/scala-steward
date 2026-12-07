@@ -102,7 +102,8 @@ class PullRequestRepositoryTest extends FunSuite {
 
     val (emptyResult, result, closedResult) =
       executeOnTestRepo(expectedStoreOps = Seq("read", "write", "write")) { repo =>
-        val getObsoleteOpenPRs = pullRequestRepository.getObsoleteOpenPullRequests(repo, nextUpdate)
+        val getObsoleteOpenPRs =
+          pullRequestRepository.getObsoleteOpenPullRequests(repo, nextUpdate.supersedes)
         for {
           emptyResult <- getObsoleteOpenPRs
           _ <- pullRequestRepository.createOrUpdate(repo, data)
@@ -119,7 +120,7 @@ class PullRequestRepositoryTest extends FunSuite {
 
   test("getObsoleteOpenPullRequests for the same single update") {
     val (before, after) = beforeAndAfterPRCreation(portableScala) { repo =>
-      pullRequestRepository.getObsoleteOpenPullRequests(repo, portableScala)
+      pullRequestRepository.getObsoleteOpenPullRequests(repo, portableScala.supersedes)
     }
 
     assertEquals(before, List.empty)
@@ -130,9 +131,12 @@ class PullRequestRepositoryTest extends FunSuite {
     val (emptyResult, result) =
       executeOnTestRepo(expectedStoreOps = Seq("read", "write")) { repo =>
         for {
-          emptyResult <- pullRequestRepository.getObsoleteOpenPullRequests(repo, portableScala)
+          emptyResult <- pullRequestRepository.getObsoleteOpenPullRequests(
+            repo,
+            portableScala.supersedes
+          )
           _ <- pullRequestRepository.createOrUpdate(repo, openPRFor(portableScala))
-          result <- pullRequestRepository.getObsoleteOpenPullRequests(repo, catsCore)
+          result <- pullRequestRepository.getObsoleteOpenPullRequests(repo, catsCore.supersedes)
         } yield (emptyResult, result)
       }
 

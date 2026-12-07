@@ -120,7 +120,7 @@ object MockForgeApiAlg {
         number: PullRequestNumber,
         repo: Repo,
         data: NewPullRequestData
-    ): MockEff[Unit] = ???
+    ): MockEff[Unit] = modifyRepo(repo, _.updatePullRequest(number, data)).map(_ => ())
 
     override def getBranch(repo: Repo, branch: Branch): MockEff[BranchOut] = ???
 

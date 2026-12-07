@@ -52,9 +52,16 @@ class RepoConfigAlgTest extends FunSuite {
          |                 { groupId = "eu.timepit", artifactId = "refined.3", version = { suffix="jre" } },
          |                 { groupId = "eu.timepit", artifactId = "refined.4", version = { prefix="0.8.", suffix="jre" } }
          |               ]
-         |updates.ignore = [ { groupId = "org.acme", version = "1.0" } ]
+         |updates.ignore = [
+         |  { groupId = "org.acme", version = "1.0" },
+         |  { groupId = "*", version = { change = "major" } },
+         |  { groupId = "eu.timepit", version = { prefix = "0.", change = "minor" } }
+         |]
          |updates.allowPreReleases = [ { groupId = "eu.timepit" } ]
+         |updates.alwaysLatest = [ { groupId = "org.example", artifactId = "foo" } ]
          |updates.allowScalaNext = true
+         |updates.allowOvertakingUpdates = [ { groupId = "eu.timepit" } ]
+         |updates.disallowOvertakingUpdates = [ { groupId = "eu.timepit", artifactId = "refined" } ]
          |updates.limit = 4
          |updates.fileExtensions = [ ".txt" ]
          |pullRequests.frequency = "@weekly"
@@ -150,11 +157,22 @@ class RepoConfigAlgTest extends FunSuite {
             Some(VersionPattern(Some("0.8."), Some("jre")))
           )
         ).some,
-        ignore = List(UpdatePattern("org.acme".g, None, Some(VersionPattern(Some("1.0"))))).some,
+        ignore = List(
+          UpdatePattern("org.acme".g, None, Some(VersionPattern(Some("1.0")))),
+          UpdatePattern("*".g, None, Some(VersionPattern(change = SemVer.Change.Major.some))),
+          UpdatePattern(
+            "eu.timepit".g,
+            None,
+            Some(VersionPattern(prefix = "0.".some, change = SemVer.Change.Minor.some))
+          )
+        ).some,
         allowPreReleases = List(UpdatePattern("eu.timepit".g, None, None)).some,
+        alwaysLatest = List(UpdatePattern("org.example".g, Some("foo"), None)).some,
         limit = Some(NonNegInt.unsafeFrom(4)),
         fileExtensions = Some(List(".txt")),
-        allowScalaNext = Some(true)
+        allowScalaNext = Some(true),
+        allowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, None, None))),
+        disallowOvertakingUpdates = Some(List(UpdatePattern("eu.timepit".g, Some("refined"), None)))
       ).some,
       commits = CommitsConfig(
         message = Some("Update ${artifactName} from ${currentVersion} to ${nextVersion}")
@@ -219,6 +237,16 @@ class RepoConfigAlgTest extends FunSuite {
     val config = RepoConfigAlg.parseRepoConfig(content)
     val expected = RepoConfig(updatePullRequests = Some(PullRequestUpdateStrategy.OnConflicts))
     assertEquals(config, Right(expected))
+  }
+
+  test("config with 'updates.allowOvertakingUpdates = []'") {
+    val config = RepoConfigAlg.parseRepoConfig("updates.allowOvertakingUpdates = []")
+    val expected = RepoConfig(updates = Some(UpdatesConfig(allowOvertakingUpdates = Some(Nil))))
+    assertEquals(config, Right(expected))
+  }
+
+  test("allowOvertakingUpdates rejects a boolean instead of dependency patterns") {
+    assert(RepoConfigAlg.parseRepoConfig("updates.allowOvertakingUpdates = true").isLeft)
   }
 
   test("config with 'updatePullRequests = never'") {
@@ -465,5 +493,11 @@ class RepoConfigAlgTest extends FunSuite {
       ).some
     )
     assertEquals(config, Right(expected))
+  }
+
+  test("config with invalid version change reports allowed values") {
+    val content = """updates.ignore = [ { groupId = "*", version = { change = "Major" } } ]"""
+    val obtained = RepoConfigAlg.parseRepoConfig(content).leftMap(_.getMessage)
+    assert(clue(obtained).swap.exists(_.contains("Allowed values are")))
   }
 }

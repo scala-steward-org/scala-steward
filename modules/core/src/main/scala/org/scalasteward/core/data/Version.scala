@@ -35,8 +35,15 @@ final case class Version(value: String) {
     *
     * Implements the scheme described in this FAQ:
     * https://github.com/scala-steward-org/scala-steward/blob/main/docs/faq.md#how-does-scala-steward-decide-what-version-it-is-updating-to
+    *
+    * If `alwaysLatest` is true, the newest suitable version is selected instead of the newest
+    * version of the closest series.
     */
-  def selectNext(versions: List[Version], allowPreReleases: Boolean = false): Option[Version] = {
+  def selectNext(
+      versions: List[Version],
+      allowPreReleases: Boolean = false,
+      alwaysLatest: Boolean = false
+  ): Option[Version] = {
     val cutoff = alnumComponentsWithoutPreRelease.length - 1
     val newerVersionsByCommonPrefix =
       if (this.isPreRelease && allowPreReleases) {
@@ -49,7 +56,7 @@ final case class Version(value: String) {
           })
       }
 
-    newerVersionsByCommonPrefix.toList
+    val suitableVersions = newerVersionsByCommonPrefix.toList
       .sortBy { case (commonPrefix, _) => commonPrefix.length }
       .flatMap { case (commonPrefix, vs) =>
         val sameSeries = cutoff === commonPrefix.length
@@ -82,7 +89,8 @@ final case class Version(value: String) {
           (allowPreReleases && preReleasesFilter(v))
         }.sorted
       }
-      .lastOption
+
+    if (alwaysLatest) suitableVersions.maxOption else suitableVersions.lastOption
   }
 
   private def startsWithLetterOrDigit: Boolean =
@@ -125,6 +133,11 @@ object Version {
   case class Update(currentVersion: Version, nextVersion: Version) {
     def obeysCoursierOrdering: Boolean =
       coursier.version.Version(nextVersion.value) >= coursier.version.Version(currentVersion.value)
+
+    def changeEarly: Option[SemVer.Change] =
+      (SemVer.parse(currentVersion.value), SemVer.parse(nextVersion.value)).tupled.flatMap {
+        case (current, next) => SemVer.getChangeEarly(current, next)
+      }
   }
 
   def show(versions: Version*): String = {

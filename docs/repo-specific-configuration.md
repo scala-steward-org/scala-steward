@@ -150,7 +150,10 @@ updates.pin  = [ { groupId = "com.example", artifactId="foo", version = "1.1." }
 #
 # Each pattern must have `groupId`, and may have `artifactId` and `version`.
 # Defaults to empty `[]` which mean Scala Steward will not ignore dependencies.
-updates.ignore = [ { groupId = "org.acme", artifactId="foo", version = "1.0" } ]
+updates.ignore = [
+  { groupId = "org.acme", artifactId = "foo", version = "1.0" },
+  { groupId = "*", version = { change = "major" } }
+]
 
 # Scala Steward will ignore dependency update versions while they are newer than
 # the specified minimum age.
@@ -184,10 +187,48 @@ updates.retracted = [
 # Defaults to empty `[]` which mean Scala Steward will ignore all stable to pre-release update options.
 updates.allowPreReleases  = [ { groupId = "com.example", artifactId="foo" } ]
 
+# The dependencies which match the given patterns are updated directly to their latest version,
+# instead of first to the latest version of their current series (see the FAQ).
+# Pre-releases of a different series are still only proposed if allowed by `updates.allowPreReleases`.
+#
+# Each pattern must have `groupId`, and may have `artifactId` and `version`.
+# Defaults to empty `[]` which means Scala Steward updates all dependencies one series at a time.
+updates.alwaysLatest = [ { groupId = "com.example", artifactId="foo" } ]
+
 # If true, Scala Steward will also update projects on a Scala LTS version to Scala Next versions.
 # If false, projects on a Scala LTS version only get updates to other Scala LTS versions.
 # Default: false
 updates.allowScalaNext = true
+
+# By default, Scala Steward prevents an update from reaching or passing a newer version
+# of the same dependency already used elsewhere in the repository, across all buildRoots.
+# Dependencies matching these patterns may catch up with or pass those versions.
+# Each pattern must have `groupId`, and may have `artifactId` and `version`.
+# To allow this for all dependencies, use [ { groupId = "*" } ], and exclude dependencies
+# that must keep their versions apart with updates.disallowOvertakingUpdates.
+# Pins still restrict target versions, but catching up within a pinned range is allowed.
+# Keep intentional parallel lines, such as Scala 2.12 and 2.13 or the Scala 3.3 and 3.9 LTS
+# lines, out of this list, or exclude them with updates.disallowOvertakingUpdates.
+# Other update filters still apply, but they cannot distinguish separate uses of an artifact.
+# Without pullRequests.grouping, lagging current versions get separate PRs. For every
+# groupId matched by a pattern, unless updates.disallowOvertakingUpdates excludes the whole
+# groupId, PR branch names include -from-<currentVersion>, so they stay the same while other
+# uses catch up, and a new PR only closes a PR for another current version once that version
+# is no longer used. Adding or removing such a groupId moves its update PRs outside
+# pullRequests.grouping to new branches, so Scala Steward opens new PRs next to any already
+# open for it; close the old ones.
+# The repository list replaces the global list; an explicit [] disables global exceptions.
+# Default: []
+updates.allowOvertakingUpdates = [ { groupId = "org.awaitility", artifactId = "awaitility" } ]
+
+# Dependencies matching these patterns may not catch up with or pass versions used elsewhere
+# in the repository, even if they match updates.allowOvertakingUpdates.
+# Each pattern must have `groupId`, and may have `artifactId` and `version`.
+# A pattern with only groupId also stops -from-<currentVersion> branch names for that groupId,
+# which moves its update PRs to new branches as described above.
+# The repository list replaces the global list; an explicit [] disables global exceptions.
+# Default: []
+updates.disallowOvertakingUpdates = [ { groupId = "org.scala-lang" } ]
 
 # If set, Scala Steward will only create or update `n` PRs each time it runs (see `pullRequests.frequency` above).
 # Useful if running frequently and/or CI build are costly
@@ -305,6 +346,7 @@ The version information given in the patterns above can be in two formats:
    * `suffix`: is matched against the end of the version
    * `exact`: is matched against the whole version
    * `contains`: is matched against substrings in the version
+   * `change`: is matched against the kind of update under early SemVer
 
 ```properties
 version = "1.1."
@@ -313,6 +355,7 @@ version = { suffix = "jre8" }
 version = { prefix = "1.1.", suffix = "jre8" }
 version = { exact = "1.1.2.jre8" }
 version = { contains = "feature" }
+version = { change = "major" }
 ```
 
 ## Ignore lines

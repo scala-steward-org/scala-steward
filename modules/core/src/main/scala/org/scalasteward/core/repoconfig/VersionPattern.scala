@@ -20,22 +20,27 @@ import cats.Eq
 import cats.syntax.all.*
 import io.circe.generic.semiauto.*
 import io.circe.{Decoder, Encoder}
+import org.scalasteward.core.data.{SemVer, Version}
 
 final case class VersionPattern(
     prefix: Option[String] = None,
     suffix: Option[String] = None,
     exact: Option[String] = None,
-    contains: Option[String] = None
+    contains: Option[String] = None,
+    change: Option[SemVer.Change] = None
 ) {
-  def matches(version: String): Boolean =
+  def matches(update: Version.Update): Boolean = {
+    val version = update.nextVersion.value
     prefix.forall(version.startsWith) &&
-      suffix.forall(version.endsWith) &&
-      exact.forall(_ === version) &&
-      contains.forall(version.contains)
+    suffix.forall(version.endsWith) &&
+    exact.forall(_ === version) &&
+    contains.forall(version.contains) &&
+    change.forall(update.changeEarly.contains)
+  }
 
   /** Returns `true` if only `prefix` is defined. */
   private def isPrefixPattern: Boolean =
-    prefix.isDefined && suffix.isEmpty && exact.isEmpty && contains.isEmpty
+    prefix.isDefined && suffix.isEmpty && exact.isEmpty && contains.isEmpty && change.isEmpty
 }
 
 object VersionPattern {
@@ -43,7 +48,7 @@ object VersionPattern {
     Eq.fromUniversalEquals
 
   implicit val versionPatternDecoder: Decoder[VersionPattern] =
-    deriveDecoder[VersionPattern].or(Decoder[String].map(s => VersionPattern(prefix = Some(s))))
+    Decoder[String].map(s => VersionPattern(prefix = Some(s))).or(deriveDecoder[VersionPattern])
 
   implicit val versionPatternEncoder: Encoder[VersionPattern] = {
     val prefixEncoder = Encoder.encodeOption[String]

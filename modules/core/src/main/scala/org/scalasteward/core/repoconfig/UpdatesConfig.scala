@@ -24,7 +24,7 @@ import io.circe.refined.*
 import io.circe.{Codec, Decoder}
 import org.scalasteward.core.buildtool.{gradle, maven, mill, sbt}
 import org.scalasteward.core.coursier.VersionsCache.VersionWithFirstSeen
-import org.scalasteward.core.data.{ArtifactUpdateCandidates, GroupId, Version}
+import org.scalasteward.core.data.{ArtifactUpdateCandidates, GroupId, Update, Version}
 import org.scalasteward.core.scalafmt
 import org.scalasteward.core.update.FilterAlg.*
 import org.scalasteward.core.util.{combineOptions, intellijThisImportIsUsed, Timestamp}
@@ -33,12 +33,15 @@ final case class UpdatesConfig(
     private val pin: Option[List[UpdatePattern]] = None,
     private val allow: Option[List[UpdatePattern]] = None,
     private val allowPreReleases: Option[List[UpdatePattern]] = None,
+    private val alwaysLatest: Option[List[UpdatePattern]] = None,
     private val ignore: Option[List[UpdatePattern]] = None,
     private val retracted: Option[List[RetractedArtifact]] = None,
     limit: Option[NonNegInt] = UpdatesConfig.defaultLimit,
     private val fileExtensions: Option[List[String]] = None,
     private val cooldown: Option[CooldownConfig] = None,
-    private val allowScalaNext: Option[Boolean] = None
+    private val allowScalaNext: Option[Boolean] = None,
+    private val allowOvertakingUpdates: Option[List[UpdatePattern]] = None,
+    private val disallowOvertakingUpdates: Option[List[UpdatePattern]] = None
 ) {
   private[repoconfig] def pinOrDefault: List[UpdatePattern] =
     pin.getOrElse(Nil)
@@ -49,6 +52,9 @@ final case class UpdatesConfig(
   def allowPreReleasesOrDefault: List[UpdatePattern] =
     allowPreReleases.getOrElse(Nil)
 
+  private[repoconfig] def alwaysLatestOrDefault: List[UpdatePattern] =
+    alwaysLatest.getOrElse(Nil)
+
   private def ignoreOrDefault: List[UpdatePattern] =
     ignore.getOrElse(Nil)
 
@@ -57,6 +63,38 @@ final case class UpdatesConfig(
 
   def allowScalaNextOrDefault: Boolean =
     allowScalaNext.getOrElse(false)
+
+  def allowOvertakingUpdatesOrDefault: List[UpdatePattern] =
+    allowOvertakingUpdates.getOrElse(Nil)
+
+  def disallowOvertakingUpdatesOrDefault: List[UpdatePattern] =
+    disallowOvertakingUpdates.getOrElse(Nil)
+
+  def isOvertakingUpdateAllowed(update: Update.ForArtifactId): Boolean =
+    matchesTargetVersion(allowOvertakingUpdatesOrDefault, update) &&
+      !isOvertakingUpdateDisallowed(update)
+
+  def isOvertakingUpdateDisallowed(update: Update.ForArtifactId): Boolean =
+    matchesTargetVersion(disallowOvertakingUpdatesOrDefault, update)
+
+  private def matchesTargetVersion(
+      patterns: List[UpdatePattern],
+      update: Update.ForArtifactId
+  ): Boolean =
+    UpdatePattern
+      .findMatch(patterns, update, include = true)
+      .filteredVersions
+      .contains(update.nextVersion)
+
+  /** Whether PRs for this groupId are tracked per current version. Only depends on the groupId, so
+    * it does not change when some artifacts of a group change. A groupId is not tracked if a
+    * pattern in disallowOvertakingUpdates excludes it entirely.
+    */
+  def tracksPullRequestsPerCurrentVersion(groupId: GroupId): Boolean =
+    allowOvertakingUpdatesOrDefault.exists(_.matchesGroupId(groupId)) &&
+      !disallowOvertakingUpdatesOrDefault.exists { pattern =>
+        pattern.artifactId.isEmpty && pattern.version.isEmpty && pattern.matchesGroupId(groupId)
+      }
 
   def fileExtensionsOrDefault: Set[String] =
     fileExtensions.fold(UpdatesConfig.defaultFileExtensions)(_.toSet)
@@ -93,6 +131,9 @@ final case class UpdatesConfig(
 
   def preRelease(update: ArtifactUpdateCandidates): FilterResult =
     isAllowedPreReleases(update)
+
+  def isAlwaysLatest(update: ArtifactUpdateCandidates): Boolean =
+    UpdatePattern.findMatch(alwaysLatestOrDefault, update, include = true).filteredVersions.nonEmpty
 
   private def isAllowedPreReleases(update: ArtifactUpdateCandidates): FilterResult = {
     val m = UpdatePattern.findMatch(allowPreReleasesOrDefault, update, include = true)
@@ -197,12 +238,16 @@ object UpdatesConfig {
           pin = mergePin(x.pin, y.pin),
           allow = mergeAllow(x.allow, y.allow),
           allowPreReleases = mergeAllow(x.allowPreReleases, y.allowPreReleases),
+          alwaysLatest = mergeIgnore(x.alwaysLatest, y.alwaysLatest),
           ignore = mergeIgnore(x.ignore, y.ignore),
           retracted = x.retracted |+| y.retracted,
           limit = x.limit.orElse(y.limit),
           fileExtensions = mergeFileExtensions(x.fileExtensions, y.fileExtensions),
           cooldown = mergeCooldown(x.cooldown, y.cooldown),
-          allowScalaNext = y.allowScalaNext.orElse(x.allowScalaNext)
+          allowScalaNext = y.allowScalaNext.orElse(x.allowScalaNext),
+          allowOvertakingUpdates = y.allowOvertakingUpdates.orElse(x.allowOvertakingUpdates),
+          disallowOvertakingUpdates =
+            y.disallowOvertakingUpdates.orElse(x.disallowOvertakingUpdates)
         )
     )
 

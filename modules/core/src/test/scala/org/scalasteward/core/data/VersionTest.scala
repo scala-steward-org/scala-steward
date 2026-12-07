@@ -175,6 +175,20 @@ class VersionTest extends DisciplineSuite {
     }
   }
 
+  test("selectNext, alwaysLatest") {
+    val nextVersions = List(
+      ("0.0.98", List("0.0.99", "0.1.0"), Some("0.1.0")),
+      ("1.0.0", List("1.0.1", "1.1.0", "2.0.0"), Some("2.0.0")),
+      ("1.0.0", List("1.0.1", "2.0.0-RC1"), Some("1.0.1")),
+      ("1.0.0", List("0.9.0"), None)
+    )
+
+    nextVersions.foreach { case (current, versions, result) =>
+      val obtained = Version(current).selectNext(versions.map(Version.apply), alwaysLatest = true)
+      assertEquals(obtained, result.map(Version.apply), s"For current release $current")
+    }
+  }
+
   test("selectNext, table 2") {
     val nextVersions = List(
       ("1.3.0-RC3", List("1.3.0-RC4", "1.3.0-RC5"), Some("1.3.0-RC5")),
