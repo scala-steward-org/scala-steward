@@ -45,20 +45,22 @@ final class MillAlg[F[_]](defaultResolvers: List[Resolver])(implicit
 
   private def runMill(buildRootDir: File, millBuildVersion: Option[Version]): F[List[String]] =
     millBuildVersion match {
-      case Some(v) if v >= Version("0.11") =>
-        val noTicker =
-          if (v >= Version("0.12")) List("--ticker", "false") else List("--disable-ticker")
-        val options =
-          "--no-server" :: noTicker ++ List("--import", cliPluginCoordinate, "show", extractDeps)
-        val command = Nel("mill", options)
-        processAlg.execSandboxed(command, buildRootDir)
-      case _ =>
+      case Some(v) if v < Version("0.11") =>
         val predef = buildRootDir / "scala-steward.sc"
         val predefContent = content(millBuildVersion)
         val command = Nel("mill", List("-i", "-p", predef.toString, "show", extractDeps))
         fileAlg.createTemporarily(predef, predefContent).surround {
           processAlg.execSandboxed(command, buildRootDir)
         }
+      case _ =>
+        // Without a pinned version, the mill launcher runs its own (recent) default version.
+        val noTicker =
+          if (millBuildVersion.forall(_ >= Version("0.12"))) List("--ticker", "false")
+          else List("--disable-ticker")
+        val options =
+          "--no-server" :: noTicker ++ List("--import", cliPluginCoordinate, "show", extractDeps)
+        val command = Nel("mill", options)
+        processAlg.execSandboxed(command, buildRootDir)
     }
 
   override def getDependencies(buildRoot: BuildRoot): F[List[Scope.Dependencies]] =
