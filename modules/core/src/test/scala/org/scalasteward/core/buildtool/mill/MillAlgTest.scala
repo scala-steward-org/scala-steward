@@ -34,8 +34,48 @@ class MillAlgTest extends FunSuite {
     val buildRootDir = workspaceAlg.buildRootDir(buildRoot).unsafeRunSync()
     val predef = s"$buildRootDir/scala-steward.sc"
     val millCmd = Cmd.execSandboxed(buildRootDir, "mill", "-i", "-p", predef, "show", extractDeps)
-    val initial =
-      MockState.empty.copy(commandOutputs = Map(millCmd -> Right(List("""{"modules":[]}"""))))
+    val initial = MockState.empty
+      .copy(commandOutputs = Map(millCmd -> Right(List("""{"modules":[]}"""))))
+      .addFiles(buildRootDir / ".mill-version" -> "0.10.0", buildRootDir / "build.sc" -> "")
+      .unsafeRunSync()
+    val state = millAlg.getDependencies(buildRoot).runS(initial).unsafeRunSync()
+    val expected = initial.copy(
+      trace = Vector(
+        Cmd("read", s"$buildRootDir/build.mill"),
+        Cmd("read", s"$buildRootDir/build.mill.scala"),
+        Cmd("read", s"$buildRootDir/build.sc"),
+        Cmd("read", s"$buildRootDir/.mill-version"),
+        Cmd("write", predef),
+        millCmd,
+        Cmd("rm", "-rf", predef),
+        Cmd("test", "-f", s"$buildRootDir/build.mill"),
+        Cmd("test", "-f", s"$buildRootDir/build.mill.scala"),
+        Cmd("test", "-f", s"$buildRootDir/build.sc"),
+        Cmd("read", s"$buildRootDir/build.sc")
+      )
+    )
+    assertEquals(state, expected)
+  }
+
+  test("getDependencies, no version pinned") {
+    val repo = Repo("mill-alg", "test-no-version")
+    val buildRoot = BuildRoot(repo, ".")
+    val buildRootDir = workspaceAlg.buildRootDir(buildRoot).unsafeRunSync()
+    val millCmd = Cmd.execSandboxed(
+      buildRootDir,
+      "mill",
+      "--no-server",
+      "--ticker",
+      "false",
+      "--import",
+      s"ivy:org.scala-steward::${BuildInfo.millPluginArtifactName}::${BuildInfo.millPluginVersion}",
+      "show",
+      extractDeps
+    )
+    val initial = MockState.empty
+      .copy(commandOutputs = Map(millCmd -> Right(List("""{"modules":[]}"""))))
+      .addFiles(buildRootDir / "build.mill" -> "package build")
+      .unsafeRunSync()
     val state = millAlg.getDependencies(buildRoot).runS(initial).unsafeRunSync()
     val expected = initial.copy(
       trace = Vector(
@@ -44,9 +84,7 @@ class MillAlgTest extends FunSuite {
         Cmd("read", s"$buildRootDir/build.sc"),
         Cmd("read", s"$buildRootDir/.mill-version"),
         Cmd("read", s"$buildRootDir/.config/mill-version"),
-        Cmd("write", predef),
-        millCmd,
-        Cmd("rm", "-rf", predef)
+        millCmd
       )
     )
     assertEquals(state, expected)
