@@ -490,15 +490,15 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
       s"Closing PR ${oldPr.url.renderString} for ${oldPr.update.show} which is no longer needed"
     ) {
       isUnmodifiedByOthers(data.repo, baseBranch, oldPr).ifM(
-        // close first, so that a failed close never leaves a comment behind
-        ifTrue = closeAndDeleteBranch(data.repo, oldPr, Some(ClosedReason.of(reason))) >>
-          forgeApiAlg
-            .commentPullRequest(
-              data.repo,
-              oldPr.number,
-              commentForBeingNoLongerNeeded(baseBranch, oldPr.update, reason)
-            )
-            .void,
+        // comment first, like the superseded and retracted flows, so that a PR is never closed
+        // without an explanation
+        ifTrue = forgeApiAlg
+          .commentPullRequest(
+            data.repo,
+            oldPr.number,
+            commentForBeingNoLongerNeeded(baseBranch, oldPr.update, reason)
+          ) >>
+          closeAndDeleteBranch(data.repo, oldPr, Some(ClosedReason.of(reason))),
         ifFalse = logger.info(
           s"Keeping PR ${oldPr.url.renderString} open because it has commits by others"
         )
