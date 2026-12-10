@@ -24,7 +24,14 @@ import io.circe.refined.*
 import io.circe.{Codec, Decoder}
 import org.scalasteward.core.buildtool.{gradle, maven, mill, sbt}
 import org.scalasteward.core.coursier.VersionsCache.VersionWithFirstSeen
-import org.scalasteward.core.data.{ArtifactUpdateCandidates, GroupId, Update, Version}
+import org.scalasteward.core.data.{
+  ArtifactForUpdate,
+  ArtifactUpdateCandidates,
+  GroupId,
+  SemVer,
+  Update,
+  Version
+}
 import org.scalasteward.core.scalafmt
 import org.scalasteward.core.update.FilterAlg.*
 import org.scalasteward.core.util.{combineOptions, intellijThisImportIsUsed, Timestamp}
@@ -108,7 +115,7 @@ final case class UpdatesConfig(
     isAllowed(update)
       .flatMap(isPinned)
       .flatMap(isIgnored)
-      .flatMap(isTooRecent(_, currentTime, dependencyOverrides, cooldownExempt))
+      .flatMap(isTooRecent(_, update, currentTime, dependencyOverrides, cooldownExempt))
 
   def versionsInCooldown(
       update: ArtifactUpdateCandidates,
@@ -120,14 +127,14 @@ final case class UpdatesConfig(
       .flatMap(isIgnored)
       .toList
       .flatMap { allowed =>
-        allowed.newerVersionsWithFirstSeen.toList.filter { versionWithFirstSeen =>
-          cooldownFor(versionWithFirstSeen, allowed, dependencyOverrides).exists { config =>
-            config.skipForVulnerabilityCheckOrDefault &&
-            !versionWithFirstSeen.isOlderThan(config.minimumAge, currentTime)
-          }
-        }
+        val passed =
+          versionsPassingCooldown(update, currentTime, dependencyOverrides, skipAllowed = false)
+        val passedForVulnerabilityFix =
+          versionsPassingCooldown(update, currentTime, dependencyOverrides, skipAllowed = true)
+        allowed.newerVersions.toList
+          .filter(passedForVulnerabilityFix.contains)
+          .filterNot(passed.contains)
       }
-      .map(_.version)
 
   def preRelease(update: ArtifactUpdateCandidates): FilterResult =
     isAllowedPreReleases(update)
@@ -161,43 +168,55 @@ final case class UpdatesConfig(
   }
 
   private def isTooRecent(
+      allowed: ArtifactUpdateCandidates,
       update: ArtifactUpdateCandidates,
       currentTime: Timestamp,
       dependencyOverrides: List[GroupRepoConfig],
       cooldownExempt: Option[Version]
-  ): FilterResult =
-    update
-      .filterVersionsWithFirstSeen(
-        keepVersionForCooldown(_, update, currentTime, dependencyOverrides, cooldownExempt)
-      )
-      .toRight(TooRecentForCooldown(update))
+  ): FilterResult = {
+    val passed =
+      versionsPassingCooldown(update, currentTime, dependencyOverrides, skipAllowed = false)
+    allowed
+      .filterVersions(version => cooldownExempt.contains(version) || passed.contains(version))
+      .toRight(TooRecentForCooldown(allowed))
+  }
 
-  private def keepVersionForCooldown(
-      versionWithFirstSeen: VersionWithFirstSeen,
+  private def versionsPassingCooldown(
       update: ArtifactUpdateCandidates,
       currentTime: Timestamp,
       dependencyOverrides: List[GroupRepoConfig],
-      cooldownExempt: Option[Version]
-  ): Boolean =
-    cooldownExempt.contains(versionWithFirstSeen.version) ||
-      cooldownFor(versionWithFirstSeen, update, dependencyOverrides)
-        .forall(config => versionWithFirstSeen.isOlderThan(config.minimumAge, currentTime))
+      skipAllowed: Boolean
+  ): Set[Version] = {
+    val current = update.artifactForUpdate.currentVersion
+    def isOldEnough(from: Version, to: VersionWithFirstSeen): Boolean =
+      cooldownFor(update.artifactForUpdate, Version.Update(from, to.version), dependencyOverrides)
+        .forall { config =>
+          (skipAllowed && config.skipForVulnerabilityCheckOrDefault) ||
+          to.isOlderThan(config.minimumAge, currentTime)
+        }
+    def isSemVerRelease(version: Version): Boolean =
+      SemVer.parse(version.value).exists(v => v.preRelease.isEmpty && v.buildMetadata.isEmpty)
+    update.newerVersionsWithFirstSeen.toList
+      .sortBy(_.version)
+      .foldLeft((Set.empty[Version], current)) { case ((passed, steppingStone), to) =>
+        if (isOldEnough(current, to) || isOldEnough(steppingStone, to))
+          (passed + to.version, if (isSemVerRelease(to.version)) to.version else steppingStone)
+        else (passed, steppingStone)
+      }
+      ._1
+  }
 
   private def cooldownFor(
-      versionWithFirstSeen: VersionWithFirstSeen,
-      update: ArtifactUpdateCandidates,
+      artifactForUpdate: ArtifactForUpdate,
+      versionUpdate: Version.Update,
       dependencyOverrides: List[GroupRepoConfig]
   ): Option[CooldownConfig] =
     dependencyOverrides
       .collectFirstSome { groupRepoConfig =>
-        val matchResult =
-          UpdatePattern.findMatch(List(groupRepoConfig.dependency), update, include = true)
         Option
-          .when(
-            matchResult.byArtifactId.nonEmpty && matchResult.filteredVersions.contains(
-              versionWithFirstSeen.version
-            )
-          )(groupRepoConfig.cooldown)
+          .when(groupRepoConfig.dependency.matches(artifactForUpdate, versionUpdate))(
+            groupRepoConfig.cooldown
+          )
           .flatten
       }
       .orElse(cooldown)
