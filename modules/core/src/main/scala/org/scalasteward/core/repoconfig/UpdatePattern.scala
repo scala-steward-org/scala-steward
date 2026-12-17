@@ -19,7 +19,7 @@ package org.scalasteward.core.repoconfig
 import cats.syntax.all.*
 import io.circe.Codec
 import io.circe.generic.semiauto.*
-import org.scalasteward.core.data.{ArtifactUpdateVersions, GroupId, Version}
+import org.scalasteward.core.data.{ArtifactForUpdate, ArtifactUpdateVersions, GroupId, Version}
 import org.scalasteward.core.util.string.wildcardRegex
 
 final case class UpdatePattern(
@@ -36,6 +36,11 @@ final case class UpdatePattern(
     */
   def matchesGroupId(other: GroupId): Boolean =
     groupIdRegex.matches(other.value)
+
+  def matches(artifactForUpdate: ArtifactForUpdate, versionUpdate: Version.Update): Boolean =
+    matchesGroupId(artifactForUpdate.groupId) &&
+      artifactId.forall(_ === artifactForUpdate.artifactId.name) &&
+      version.forall(_.matches(versionUpdate))
 }
 
 object UpdatePattern {
