@@ -282,6 +282,10 @@ postUpdateHooks = [{
 # First-matched entry is used.
 # More-specific entry should be placed before less-specific entry.
 #
+# Cooldowns using `version = { change = ... }` are also checked from the latest SemVer
+# release that already passed cooldown (e.g. once `1.1.0` clears a minor cooldown, `1.1.2`
+# only waits for the patch cooldown).
+#
 # Default: empty `[]`
 dependencyOverrides = [
   {
