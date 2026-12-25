@@ -47,7 +47,8 @@ private[bitbucket] object RepositoryResponse {
   implicit val decoder: Decoder[RepositoryResponse] = Decoder
     .instance { c =>
       for {
-        name <- c.downField("name").as[String]
+        // The display name can contain spaces, but subsequent API calls need the slug.
+        name <- c.downField("slug").as[String].orElse(c.downField("name").as[String])
         owner <-
           c.downField("owner")
             .downField("username")
