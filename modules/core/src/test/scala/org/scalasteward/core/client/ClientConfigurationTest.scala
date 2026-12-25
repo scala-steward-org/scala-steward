@@ -18,6 +18,7 @@ package org.scalasteward.core.client
 
 import cats.effect.*
 import cats.implicits.*
+import com.comcast.ip4s.Port
 import eu.timepit.refined.types.numeric.PosInt
 import munit.CatsEffectSuite
 import org.http4s.HttpRoutes
@@ -105,6 +106,7 @@ class ClientConfigurationTest extends CatsEffectSuite {
     val getServer =
       EmberServerBuilder
         .default[IO]
+        .withPort(Port.Wildcard)
         .withShutdownTimeout(1.second)
         .withHttpApp(routes.orNotFound)
         .build
