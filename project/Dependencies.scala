@@ -16,7 +16,7 @@ object Dependencies {
   val commonsLang3 = "org.apache.commons" % "commons-lang3" % "3.22.0"
   val coursierCore =
     ("io.get-coursier" %% "coursier" % "2.1.27").exclude("org.jline", "jline-native")
-  val cron4sCore = "com.github.alonsodomin.cron4s" %% "cron4s-core" % "0.8.2"
+  val cron4sCore = "com.github.alonsodomin.cron4s" %% "cron4s-core" % "0.8.3"
   val decline = "com.monovore" %% "decline" % "2.6.2"
   val disciplineMunit = "org.typelevel" %% "discipline-munit" % "2.0.0"
   val fs2Core = "co.fs2" %% "fs2-core" % "3.16.0"
