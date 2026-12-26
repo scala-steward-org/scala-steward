@@ -63,7 +63,8 @@ final class EditAlg[F[_]](implicit
             else findUpdateReplacements(data.repo, data.config, update)
           updateEdit <- applyUpdateReplacements(data, update, freshReplacements)
           postScalafixEdits <- runScalafixMigrations(data.repo, data.config, postMigrations)
-          hooksEdits <- hookExecutor.execPostUpdateHooks(data, update)
+          updatedPaths = freshReplacements.map(_.position.path).toSet
+          hooksEdits <- hookExecutor.execPostUpdateHooks(data, update, updatedPaths)
         } yield preScalafixEdits ++ updateEdit ++ postScalafixEdits ++ hooksEdits
     }
 
