@@ -203,6 +203,16 @@ class PullRequestRepositoryTest extends FunSuite {
     assert(after.isDefined)
   }
 
+  test("lastPullRequestCreatedAtByArtifact includes every artifact in a group ID update") {
+    val catsFree = ("org.typelevel".g % "cats-free".a % "1.0.0" %> "1.0.1").single
+    val update = Update.groupByGroupId(List(catsCore, catsFree)).head
+    val (_, after) =
+      beforeAndAfterPRCreation(update)(pullRequestRepository.lastPullRequestCreatedAtByArtifact)
+
+    val expected = Set(catsCore.groupAndMainArtifactId, catsFree.groupAndMainArtifactId)
+    assertEquals(after.keySet, expected)
+  }
+
   test("lastPullRequestCreatedAtByArtifact for grouped updates") {
     val (before, after) =
       beforeAndAfterPRCreation(groupedUpdate(catsCore))(
