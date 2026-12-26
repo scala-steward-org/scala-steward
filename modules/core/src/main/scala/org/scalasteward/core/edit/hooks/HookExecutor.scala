@@ -32,7 +32,12 @@ import org.scalasteward.core.git.{gitBlameIgnoreRevsName, Commit, CommitMsg, Git
 import org.scalasteward.core.io.process.SlurpOptions
 import org.scalasteward.core.io.{FileAlg, ProcessAlg, WorkspaceAlg}
 import org.scalasteward.core.repocache.RepoCache
-import org.scalasteward.core.scalafmt.{scalafmtArtifactId, scalafmtGroupId, ScalafmtAlg}
+import org.scalasteward.core.scalafmt.{
+  scalafmtArtifactId,
+  scalafmtConfName,
+  scalafmtGroupId,
+  ScalafmtAlg
+}
 import org.scalasteward.core.util.Nel
 import org.scalasteward.core.util.logger.*
 import org.typelevel.log4cats.Logger
@@ -45,7 +50,11 @@ final class HookExecutor[F[_]](implicit
     workspaceAlg: WorkspaceAlg[F],
     F: MonadThrow[F]
 ) {
-  def execPostUpdateHooks(data: RepoData, update: Update.Single): F[List[EditAttempt]] =
+  def execPostUpdateHooks(
+      data: RepoData,
+      update: Update.Single,
+      updatedPaths: Set[String] = Set.empty
+  ): F[List[EditAttempt]] =
     (HookExecutor.postUpdateHooks ++ data.config.postUpdateHooksOrDefault)
       .filter { hook =>
         hook.groupId.forall(update.groupId === _) &&
@@ -54,25 +63,40 @@ final class HookExecutor[F[_]](implicit
         hook.enabledByConfig(data.config)
       }
       .distinctBy(_.command)
-      .traverse(execPostUpdateHook(data.repo, update, _, data.config.signoffCommits))
+      .traverse(execPostUpdateHook(data, update, _, updatedPaths))
 
   private def execPostUpdateHook(
-      repo: Repo,
+      data: RepoData,
       update: Update.Single,
       hook: PostUpdateHook,
-      signoffCommits: Option[Boolean]
+      updatedPaths: Set[String]
   ): F[EditAttempt] =
     for {
       _ <- logger.info(
         s"Executing post-update hook for ${update.groupId}:${update.mainArtifactId} with command ${hook.showCommand}"
       )
+      repo = data.repo
+      signoffCommits = data.config.signoffCommits
       repoDir <- workspaceAlg.repoDir(repo)
-      result <- logger.attemptWarn.log("Post-update hook failed") {
-        val slurpOptions = SlurpOptions.ignoreBufferOverflow
-        processAlg
-          .execMaybeSandboxed(hook.useSandbox)(hook.command, repoDir, slurpOptions = slurpOptions)
-          .void
+      dirs =
+        if (hook == HookExecutor.scalafmtHook) {
+          val updatedFiles = updatedPaths.map(repoDir / _)
+          data.config
+            .buildRootsOrDefault(repo)
+            .map(root => repoDir / root.relativePath)
+            .distinct
+            .filter(dir => updatedFiles.contains(dir / scalafmtConfName))
+        } else Nil
+      workingDirs = if (dirs.isEmpty) List(repoDir) else dirs
+      results <- workingDirs.traverse { dir =>
+        logger.attemptWarn.log("Post-update hook failed") {
+          val slurpOptions = SlurpOptions.ignoreBufferOverflow
+          processAlg
+            .execMaybeSandboxed(hook.useSandbox)(hook.command, dir, slurpOptions = slurpOptions)
+            .void
+        }
       }
+      result = results.sequence_
       commitMessage = hook
         .commitMessage(update)
         .appendParagraph(s"Executed command: ${hook.command.mkString_(" ")}")

@@ -26,7 +26,7 @@ import org.scalasteward.core.edit.scalafix.ScalafixCli.scalafixBinary
 import org.scalasteward.core.mock.MockContext.context.*
 import org.scalasteward.core.mock.MockState.TraceEntry.{Cmd, Log}
 import org.scalasteward.core.mock.{MockEffOps, MockState}
-import org.scalasteward.core.repoconfig.RepoConfig
+import org.scalasteward.core.repoconfig.{BuildRootConfig, RepoConfig}
 import org.scalasteward.core.scalafmt.ScalafmtAlg.opts
 import org.scalasteward.core.scalafmt.{scalafmtBinary, scalafmtConfName, scalafmtDependency}
 
@@ -126,6 +126,30 @@ class EditAlgTest extends FunSuite {
     )
 
     assertEquals(state, expected)
+  }
+
+  test("run the scalafmt hook only in build roots whose config was updated") {
+    val repo = Repo("edit-alg", "scalafmt-build-roots")
+    val repoDir = workspaceAlg.repoDir(repo).unsafeRunSync()
+    val roots = List("api", "other", "services/web").map(BuildRootConfig.apply)
+    val data = RepoData(repo, dummyRepoCache, RepoConfig(buildRoots = Some(roots)))
+    val update = ("org.scalameta".g % "scalafmt-core".a % "2.0.0" %> "2.1.0").single
+    val paths = List(s"api/$scalafmtConfName", s"services/web/$scalafmtConfName")
+    val state = MockState.empty
+      .copy(commandOutputs = Map(Cmd.gitGrep(repoDir, "2.0.0") -> Right(paths)))
+      .addFiles(paths.map(path => (repoDir / path) -> "version = 2.0.0")*)
+      .flatMap(editAlg.applyUpdate(data, update).runS)
+      .unsafeRunSync()
+
+    val commands = state.trace.collect { case c: Cmd if c.cmd.contains(scalafmtBinary) => c }
+    assertEquals(
+      commands,
+      Vector(
+        Cmd.exec(repoDir / "api", scalafmtBinary, opts.nonInteractive),
+        Cmd.exec(repoDir / "services/web", scalafmtBinary, opts.nonInteractive)
+      )
+    )
+    assertEquals(state.trace.last, Cmd.gitStatus(repoDir))
   }
 
   test("applyUpdate with build Scalafix") {
