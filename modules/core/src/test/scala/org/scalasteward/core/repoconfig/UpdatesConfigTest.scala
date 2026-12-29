@@ -21,7 +21,10 @@ import cats.syntax.all.*
 import munit.DisciplineSuite
 import org.scalasteward.core.TestInstances.*
 import org.scalasteward.core.TestSyntax.*
-import org.scalasteward.core.data.GroupId
+import org.scalasteward.core.coursier.VersionsCache.VersionWithFirstSeen
+import org.scalasteward.core.data.*
+import org.scalasteward.core.util.{Nel, Timestamp}
+import scala.concurrent.duration.DurationInt
 
 class UpdatesConfigTest extends DisciplineSuite {
   checkAll("Monoid[UpdatesConfig]", MonoidTests[UpdatesConfig].monoid)
@@ -302,6 +305,50 @@ class UpdatesConfigTest extends DisciplineSuite {
     assertNotEquals(
       UpdatesConfig(fileExtensions = None).fileExtensionsOrDefault,
       UpdatesConfig(fileExtensions = Some(Nil)).fileExtensionsOrDefault
+    )
+  }
+
+  test("versionsInCooldown leaves out versions that pass cooldown through an older release") {
+    val patchCooldown = GroupRepoConfig(
+      cooldown = CooldownConfig(1.millis).some,
+      dependency =
+        UpdatePattern("com.example".g, None, VersionPattern(change = SemVer.Change.Patch.some).some)
+    )
+    val update = ArtifactUpdateCandidates(
+      ArtifactForUpdate(CrossDependency("com.example".g % "widgets".a % "1.0.0")),
+      Nel.of(
+        VersionWithFirstSeen("1.1.0".v, Some(Timestamp(3))),
+        VersionWithFirstSeen("1.1.1".v, Some(Timestamp(8))),
+        VersionWithFirstSeen("1.1.2".v, Some(Timestamp(9))),
+        VersionWithFirstSeen("1.2.0".v, Some(Timestamp(9)))
+      )
+    )
+    assertEquals(
+      UpdatesConfig(cooldown = CooldownConfig(5.millis).some)
+        .versionsInCooldown(update, Timestamp(10), List(patchCooldown)),
+      List("1.1.2".v, "1.2.0".v)
+    )
+  }
+
+  test("versionsInCooldown includes versions held back by a skippable step cooldown") {
+    val patchCooldown = GroupRepoConfig(
+      cooldown = CooldownConfig(1.millis).some,
+      dependency =
+        UpdatePattern("com.example".g, None, VersionPattern(change = SemVer.Change.Patch.some).some)
+    )
+    val update = ArtifactUpdateCandidates(
+      ArtifactForUpdate(CrossDependency("com.example".g % "widgets".a % "1.0.0")),
+      Nel.of(
+        VersionWithFirstSeen("1.1.0".v, Some(Timestamp(3))),
+        VersionWithFirstSeen("1.1.1".v, Some(Timestamp(10)))
+      )
+    )
+    assertEquals(
+      UpdatesConfig(cooldown =
+        CooldownConfig(5.millis, skipForVulnerabilityCheck = false.some).some
+      )
+        .versionsInCooldown(update, Timestamp(10), List(patchCooldown)),
+      List("1.1.1".v)
     )
   }
 }

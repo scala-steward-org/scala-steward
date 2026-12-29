@@ -1106,4 +1106,185 @@ class FilterAlgTest extends FunSuite with Http4sDsl[MockEff] with ClearOsvCache 
       Right(minor.asSoleUpdate)
     )
   }
+
+  private val patchCooldownConfig = RepoConfig(
+    updates = UpdatesConfig(cooldown = CooldownConfig(5.millis).some).some,
+    dependencyOverrides = List(
+      GroupRepoConfig(
+        cooldown = CooldownConfig(1.millis).some,
+        dependency = UpdatePattern(
+          "com.example".g,
+          None,
+          VersionPattern(change = SemVer.Change.Patch.some).some
+        )
+      )
+    ).some
+  )
+
+  test("dependencyOverrides patch cooldown applies to a new minor's patches once its .0 passed") {
+    val oldMinor = ArtifactUpdateCandidates(
+      ArtifactForUpdate(CrossDependency("com.example".g % "widgets".a % "1.0.0")),
+      Nel.of(
+        VersionWithFirstSeen("1.1.0".v, Some(Timestamp(3))),
+        VersionWithFirstSeen("1.1.1".v, Some(Timestamp(8))),
+        VersionWithFirstSeen("1.1.2".v, Some(Timestamp(9)))
+      )
+    )
+    assertEquals(
+      localFilter(oldMinor, patchCooldownConfig, Timestamp(10), cooldownExempt = None),
+      Right(oldMinor.asSpecificUpdate("1.1.1".v))
+    )
+
+    val recentMinor = ArtifactUpdateCandidates(
+      ArtifactForUpdate(CrossDependency("com.example".g % "widgets".a % "1.0.0")),
+      Nel.of(
+        VersionWithFirstSeen("1.1.0".v, Some(Timestamp(8))),
+        VersionWithFirstSeen("1.1.1".v, Some(Timestamp(8)))
+      )
+    )
+    assertEquals(
+      localFilter(recentMinor, patchCooldownConfig, Timestamp(10), cooldownExempt = None),
+      Left(TooRecentForCooldown(recentMinor))
+    )
+  }
+
+  test("cooldown is counted from a new major's .0 and then a new minor's .0") {
+    val config = RepoConfig(
+      updates = UpdatesConfig(cooldown = CooldownConfig(8.millis).some).some,
+      dependencyOverrides = List(
+        GroupRepoConfig(
+          cooldown = CooldownConfig(4.millis).some,
+          dependency = UpdatePattern(
+            "com.example".g,
+            None,
+            VersionPattern(change = SemVer.Change.Minor.some).some
+          )
+        ),
+        GroupRepoConfig(
+          cooldown = CooldownConfig(1.millis).some,
+          dependency = UpdatePattern(
+            "com.example".g,
+            None,
+            VersionPattern(change = SemVer.Change.Patch.some).some
+          )
+        )
+      ).some
+    )
+    val update = ArtifactUpdateCandidates(
+      ArtifactForUpdate(CrossDependency("com.example".g % "widgets".a % "1.0.0")),
+      Nel.of(
+        VersionWithFirstSeen("2.0.0".v, Some(Timestamp(1))),
+        VersionWithFirstSeen("2.1.0".v, Some(Timestamp(5))),
+        VersionWithFirstSeen("2.1.1".v, Some(Timestamp(8))),
+        VersionWithFirstSeen("2.2.0".v, Some(Timestamp(7))),
+        VersionWithFirstSeen("2.2.1".v, Some(Timestamp(9)))
+      )
+    )
+    assertEquals(
+      localFilter(update, config, Timestamp(10), cooldownExempt = None),
+      Right(update.asSpecificUpdate("2.1.1".v))
+    )
+  }
+
+  test("cooldown is counted from a .0 even when it is ignored") {
+    val config = patchCooldownConfig.copy(updates =
+      UpdatesConfig(
+        cooldown = CooldownConfig(5.millis).some,
+        ignore = List(
+          UpdatePattern("com.example".g, None, VersionPattern(exact = "1.1.0".some).some)
+        ).some
+      ).some
+    )
+    val update = ArtifactUpdateCandidates(
+      ArtifactForUpdate(CrossDependency("com.example".g % "widgets".a % "1.0.0")),
+      Nel.of(
+        VersionWithFirstSeen("1.1.0".v, Some(Timestamp(3))),
+        VersionWithFirstSeen("1.1.1".v, Some(Timestamp(8)))
+      )
+    )
+    assertEquals(
+      localFilter(update, config, Timestamp(10), cooldownExempt = None),
+      Right(update.asSpecificUpdate("1.1.1".v))
+    )
+  }
+
+  test("cooldown applies to a new minor despite an aged pre-release") {
+    val config = RepoConfig(
+      updates = UpdatesConfig(cooldown = CooldownConfig(3.millis).some).some,
+      dependencyOverrides = List(
+        GroupRepoConfig(
+          cooldown = CooldownConfig(8.millis).some,
+          dependency = UpdatePattern(
+            "com.example".g,
+            None,
+            VersionPattern(change = SemVer.Change.Major.some).some
+          )
+        )
+      ).some
+    )
+    val preRelease =
+      ("com.example".g % "widgets".a % "1.0.0" %> VersionWithFirstSeen(
+        "2.0.0-CR1".v,
+        Some(Timestamp(0))
+      )).single
+    val update = preRelease.copy(newerVersionsWithFirstSeen =
+      preRelease.newerVersionsWithFirstSeen :+
+        VersionWithFirstSeen("2.0.0".v, Some(Timestamp(5))) :+
+        VersionWithFirstSeen("2.1.0".v, Some(Timestamp(6)))
+    )
+    assertEquals(
+      localFilter(update, config, Timestamp(10), cooldownExempt = None),
+      Right(update.asSpecificUpdate("2.0.0-CR1".v))
+    )
+  }
+
+  test("cooldown applies to a patch despite an aged version with build metadata") {
+    val preRelease =
+      ("com.example".g % "widgets".a % "1.0.0" %> VersionWithFirstSeen(
+        "2.0.0+RC1".v,
+        Some(Timestamp(0))
+      )).single
+    val update = preRelease.copy(newerVersionsWithFirstSeen =
+      preRelease.newerVersionsWithFirstSeen :+
+        VersionWithFirstSeen("2.0.0".v, Some(Timestamp(6))) :+
+        VersionWithFirstSeen("2.0.1".v, Some(Timestamp(8)))
+    )
+    assertEquals(
+      localFilter(update, patchCooldownConfig, Timestamp(10), cooldownExempt = None),
+      Left(NoSuitableNextVersion(preRelease))
+    )
+  }
+
+  test("cooldown applies to a new major despite an aged version that is not SemVer") {
+    val config = RepoConfig(
+      updates = UpdatesConfig(
+        cooldown = CooldownConfig(1.millis).some,
+        ignore = List(
+          UpdatePattern("com.example".g, None, VersionPattern(exact = "1.0.0.1".some).some)
+        ).some
+      ).some,
+      dependencyOverrides = List(
+        GroupRepoConfig(
+          cooldown = CooldownConfig(5.millis).some,
+          dependency = UpdatePattern(
+            "com.example".g,
+            None,
+            VersionPattern(change = SemVer.Change.Major.some).some
+          )
+        )
+      ).some
+    )
+    val major =
+      ("com.example".g % "widgets".a % "1.0.0" %> VersionWithFirstSeen(
+        "2.0.0".v,
+        Some(Timestamp(8))
+      )).single
+    val update = major.copy(newerVersionsWithFirstSeen =
+      VersionWithFirstSeen("1.0.0.1".v, Some(Timestamp(0))) :: major.newerVersionsWithFirstSeen
+    )
+    assertEquals(
+      localFilter(update, config, Timestamp(10), cooldownExempt = None),
+      Left(TooRecentForCooldown(major))
+    )
+  }
 }
