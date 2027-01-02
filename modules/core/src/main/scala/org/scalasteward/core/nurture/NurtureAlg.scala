@@ -240,14 +240,6 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
         _ <- gitAlg.push(data.repo, data.updateBranch)
       } yield Updated
 
-  private def dependenciesUpdatedWithNextAndCurrentVersion(
-      update: Update
-  ): List[(Version, Dependency)] =
-    update.on(
-      u => u.dependencies.map(_.copy(version = u.nextVersion)).tupleLeft(u.currentVersion).toList,
-      _.updates.flatMap(dependenciesUpdatedWithNextAndCurrentVersion(_))
-    )
-
   /** Pairs each current dependency with its next one, applying artifact migrations. */
   private def dependencyPairsWithMigrations(update: Update): List[(Dependency, Dependency)] =
     for {
@@ -300,30 +292,26 @@ final class NurtureAlg[F[_]](config: ForgeCfg)(implicit
   ): F[NewPullRequestData] =
     for {
       _ <- F.unit
-      dependenciesWithNextVersion = dependenciesUpdatedWithNextAndCurrentVersion(data.update)
       resolvers = data.repoData.cache.dependencyInfos.flatMap(_.resolvers)
-      dependencyToMetadata <- dependenciesWithNextVersion
-        .traverse { case (_, dependency) =>
+      // Fetch metadata at the new coordinates, but link the original artifact in the PR.
+      dependencyMetadata <- dependencyPairsWithMigrations(data.update).traverse {
+        case (current, next) =>
           coursierAlg
-            .getMetadata(dependency, resolvers)
+            .getMetadata(next, resolvers)
             .flatMap(_.filterUrls(urlChecker.exists))
-            .tupleLeft(dependency)
-        }
-        .map(_.toMap)
-      artifactIdToUrl = dependencyToMetadata.toList.mapFilter { case (dependency, metadata) =>
-        metadata.repoUrl.tupleLeft(dependency.artifactId.name)
-      }.toMap
-      artifactIdToUpdateInfoUrls <- dependenciesWithNextVersion.flatTraverse {
-        case (currentVersion, dependency) =>
-          dependencyToMetadata.get(dependency).toList.traverse { metadata =>
-            updateInfoUrlFinder
-              .findUpdateInfoUrls(metadata, Version.Update(currentVersion, dependency.version))
-              .tupleLeft(dependency.artifactId.name)
-          }
+            .map(metadata => (current, next.version, metadata))
       }
-      artifactIdToVersionScheme = dependencyToMetadata.toList.mapFilter {
-        case (dependency, metadata) =>
-          metadata.versionScheme.tupleLeft(dependency.artifactId.name)
+      artifactIdToUrl = dependencyMetadata.mapFilter { case (current, _, metadata) =>
+        metadata.repoUrl.tupleLeft(current.artifactId.name)
+      }.toMap
+      artifactIdToUpdateInfoUrls <- dependencyMetadata.traverse {
+        case (current, nextVersion, metadata) =>
+          updateInfoUrlFinder
+            .findUpdateInfoUrls(metadata, Version.Update(current.version, nextVersion))
+            .tupleLeft(current.artifactId.name)
+      }
+      artifactIdToVersionScheme = dependencyMetadata.mapFilter { case (current, _, metadata) =>
+        metadata.versionScheme.tupleLeft(current.artifactId.name)
       }.toMap
       filesWithOldVersion <-
         data.update

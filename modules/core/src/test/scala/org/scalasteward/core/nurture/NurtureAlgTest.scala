@@ -24,6 +24,7 @@ import io.circe.literal.*
 import munit.CatsEffectSuite
 import org.http4s.circe.*
 import org.http4s.dsl.Http4sDsl
+import org.http4s.syntax.literals.*
 import org.http4s.{HttpApp, Request, Response}
 import org.scalasteward.core.TestInstances.*
 import org.scalasteward.core.TestSyntax.*
@@ -184,6 +185,31 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
     assertIO(obtained, expected)
   }
 
+  test("preparePullRequest links the original artifact to the migrated release") {
+    val repo = Repo("owner", "project")
+    val current = "old.group".g % ("old-core", "old-core_2.13").a % "1.0.0"
+    val next = "new.group".g % ("new-core", "new-core_2.13").a % "2.0.0"
+    val update = (current %> "2.0.0").single.migration("new.group".g.some, "new-core".some)
+    val repoData = RepoData(repo, dummyRepoCache, RepoConfig.empty)
+    val data = UpdateData(repoData, repo, update, master, dummySha1, Branch("update/old-core"))
+    val edits = List(UpdateEdit(update, Commit(dummySha1)))
+    val alg = nurtureAlgWithMetadata { dependency =>
+      if (dependency == next)
+        DependencyMetadata.empty.copy(scmUrl = uri"https://github.com/owner/new-core".some)
+      else DependencyMetadata.empty
+    }
+    val state = MockState.empty.copy(clientResponses = GitHubAuth.api(List.empty) <+> HttpApp {
+      case HEAD -> Root / "owner" / "new-core"                                 => Ok()
+      case HEAD -> Root / "owner" / "new-core" / "releases" / "tag" / "v2.0.0" => Ok()
+      case _                                                                   => NotFound()
+    })
+
+    alg.preparePullRequest(data, edits).runA(state).map { pr =>
+      assert(pr.body.contains("[old.group:old-core](https://github.com/owner/new-core)"))
+      assert(pr.body.contains("https://github.com/owner/new-core/releases/tag/v2.0.0"))
+    }
+  }
+
   test("preparePullRequest should not set labels if ForgeConfig.addLabels = false") {
     def findLabelLine(L: Array[String]) =
       L.zipWithIndex.find(_._1.contains("labels: ")).map(x => L(x._2)).getOrElse("")
@@ -318,7 +344,12 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
     }
   }
 
-  private def catchUpNurtureAlg: NurtureAlg[MockEff] = {
+  private def catchUpNurtureAlg: NurtureAlg[MockEff] =
+    nurtureAlgWithMetadata(_ => DependencyMetadata.empty)
+
+  private def nurtureAlgWithMetadata(
+      metadata: Dependency => DependencyMetadata
+  ): NurtureAlg[MockEff] = {
     import context.{
       editAlg,
       forgeRepoAlg,
@@ -335,7 +366,7 @@ class NurtureAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] with ClearO
       override def getMetadata(
           dependency: Dependency,
           resolvers: List[Resolver]
-      ): MockEff[DependencyMetadata] = DependencyMetadata.empty.pure[MockEff]
+      ): MockEff[DependencyMetadata] = metadata(dependency).pure[MockEff]
 
       override def getVersions(
           dependency: Dependency,
