@@ -38,7 +38,8 @@ class BitbucketApiAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] {
     case GET -> Root / "repositories" / "fthomas" / "base.g8" =>
       Ok(
         json"""{
-          "name": "base.g8",
+          "name": "Base Template",
+          "slug": "base.g8",
           "mainbranch": {
               "type": "branch",
               "name": "master"
@@ -318,7 +319,7 @@ class BitbucketApiAlgTest extends CatsEffectSuite with Http4sDsl[MockEff] {
       }
   }
 
-  test("createForkOrGetRepoWithBranch without forking") {
+  test("createForkOrGetRepoWithBranch uses the slug when the display name differs") {
     bitbucketApiAlg
       .createForkOrGetRepoWithBranch(repo, doNotFork = true)
       .runA(state)
